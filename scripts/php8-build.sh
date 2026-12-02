@@ -53,9 +53,14 @@ case "$(uname -s)-$(uname -m)" in
     ;;
 esac
 
+# Not `git clone`: CI restores the download cache into $SPC_DIR/downloads
+# first, and clone refuses a directory that is not empty.
 if [[ ! -d "${SPC_DIR}/.git" ]]; then
-  git clone --quiet --depth 1 --branch "$PHP8_SPC_REF" \
-    https://github.com/crazywhalecc/static-php-cli.git "$SPC_DIR"
+  git init --quiet "$SPC_DIR"
+  git -C "$SPC_DIR" fetch --quiet --depth 1 \
+    https://github.com/crazywhalecc/static-php-cli.git \
+    "refs/tags/${PHP8_SPC_REF}:refs/tags/${PHP8_SPC_REF}"
+  git -C "$SPC_DIR" checkout --quiet "$PHP8_SPC_REF"
 fi
 got="$(git -C "$SPC_DIR" describe --tags --exact-match 2>/dev/null || true)"
 if [[ "$got" != "$PHP8_SPC_REF" ]]; then
