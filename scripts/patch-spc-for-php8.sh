@@ -86,6 +86,16 @@ replace_once(
     "            }\n",
 )
 
+# swoole depends on c-ares, and spc then builds libcurl with it. c-ares
+# ignores the macOS scoped resolvers (/etc/resolver/test), so curl to
+# https://*.test would skip devctl DNS. On macOS, keep the system resolver.
+replace_once(
+    "src/Package/Target/curl.php",
+    "curl without c-ares on macOS",
+    "            ->optionalPackage('libcares', '-DENABLE_ARES=ON')\n",
+    "            ->optionalPackage('libcares', PHP_OS_FAMILY === 'Darwin' ? '-DENABLE_ARES=OFF' : '-DENABLE_ARES=ON')\n",
+)
+
 # SPX 0.4 declares PHP_ARG_ENABLE(SPX), the 0.5 branch (PHP 8.6) declares
 # PHP_ARG_ENABLE(spx). configure ignores the other spelling and skips SPX.
 replace_once(
