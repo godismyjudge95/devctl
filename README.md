@@ -263,7 +263,7 @@ devctl checks for newer versions once per day at 3 am. When an update is availab
 | Laravel Reverb | `127.0.0.1:7383` | `reverb.test` | [packagist.org/laravel/reverb](https://packagist.org/packages/laravel/reverb) (via Composer) | `{serverRoot}/reverb/.env` |
 | MaxIO | `127.0.0.1:9900` (S3 API) | `maxio.test`, `s3.maxio.test` | [github.com/coollabsio/maxio](https://github.com/coollabsio/maxio/releases) (always latest) | `{serverRoot}/maxio/config.env` |
 | ClickHouse | `127.0.0.1:8123` (HTTP), `127.0.0.1:9000` (native TCP) | — | Linux: [packages.clickhouse.com/tgz](https://packages.clickhouse.com/tgz/stable/). macOS: [builds.clickhouse.com](https://builds.clickhouse.com/master/macos-aarch64/clickhouse). | `{serverRoot}/clickhouse/config.xml` |
-| PHP-FPM (per version) | Unix socket | — | GitHub `php-binaries-*` (`linux-x86_64` and `macos-aarch64` for PHP 8.0–8.5; legacy 7.x is linux-only) | `{serverRoot}/php/{version}/php.ini` |
+| PHP-FPM (per version) | Unix socket | — | GitHub `php-binaries-*` (`linux-x86_64` and `macos-aarch64` for PHP 8.0–8.6; legacy 7.x is linux-only) | `{serverRoot}/php/{version}/php.ini` |
 
 **Notes:**
 
@@ -358,7 +358,7 @@ devctl node:uninstall v20.11.1
 
 ## PHP
 
-PHP versions are installed as self-contained binaries (no PPA, no system PHP packages). Supported minors: **7.0, 7.2, 7.4, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5**. PHP **8.0–8.5** are compiled with [static-php-cli](https://github.com/crazywhalecc/static-php-cli) using the custom extension set: **mysqli**, **sodium**, **pdo_mysql**, **pdo_pgsql**, **pdo_sqlite**, **ffi**, **intl**, **imagick**, **spx**, **pcov**, and the rest of the previous static build (8.2+ also includes **swoole**). PHP **8.0** omits protobuf, opentelemetry (current PECL needs PHP 8.1+), and **pcov** (the 8.0 PECL cfg does not compile in-tree). PHP **7.x** is a smaller set that still includes **mysqli**, **pdo_mysql**, **pdo_pgsql**, and **pdo_sqlite** (sodium on 7.2 and 7.4; PHP 7.0 predates sodium).
+PHP versions are installed as self-contained binaries (no PPA, no system PHP packages). Supported minors: **7.0, 7.2, 7.4, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5, 8.6**. PHP **8.1–8.6** are compiled with [static-php-cli](https://github.com/crazywhalecc/static-php-cli) v3 using the custom extension set: **mysqli**, **sodium**, **pdo_mysql**, **pdo_pgsql**, **pdo_sqlite**, **ffi**, **intl**, **imagick**, **spx**, **pcov**, and the rest of the previous static build (8.2–8.5 also include **swoole**, which does not support PHP 8.6 yet). PHP **8.0** (8.0.30, the last 8.0 release) keeps the binaries of the last static-php-cli v2 build; it omits protobuf, opentelemetry, and **pcov**. PHP **7.x** is a smaller set that still includes **mysqli**, **pdo_mysql**, **pdo_pgsql**, and **pdo_sqlite** (sodium on 7.2 and 7.4; PHP 7.0 predates sodium).
 
 On Linux, PHP 8.x links glibc and libstdc++ from the system and everything else statically, so it can load `xdebug.so`. The binaries are built on Ubuntu 24.04 and need glibc 2.38 or newer: Ubuntu 24.04 or newer, or Debian 13 or newer. PHP 7.x on Linux is fully static (musl) and runs on any distribution. devctl starts each downloaded PHP before it replaces the installed one. On an older system the install stops with a glibc message and the installed PHP stays. macOS binaries need macOS on Apple silicon.
 
@@ -791,7 +791,7 @@ devctl requests:watch --json      # one JSON line per finished request
 
 ## SPX Profiler
 
-devctl includes native support for [SPX](https://github.com/NoiseByNorthwest/php-spx), a low-overhead PHP profiler. SPX is compiled directly into devctl's custom PHP binaries (available for PHP 8.1–8.5, x86_64). It has zero overhead when not actively profiling. Legacy PHP 7.x / 8.0 builds ship without SPX.
+devctl includes native support for [SPX](https://github.com/NoiseByNorthwest/php-spx), a low-overhead PHP profiler. SPX is compiled directly into devctl's custom PHP binaries (available for PHP 8.0–8.6). It has zero overhead when not actively profiling. Legacy PHP 7.x builds ship without SPX.
 
 ### Enabling SPX for a site
 

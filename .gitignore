@@ -34,3 +34,6 @@ home/
 .vscode/
 .superpowers/
 *.test
+
+# static-php-cli checkout of scripts/php8-build.sh
+.spc-v3/

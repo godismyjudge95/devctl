@@ -26,7 +26,7 @@ const outputDialogOpen = ref(false)
 const outputDialogContent = ref('')
 const outputDialogLabel = ref('')
 
-const KNOWN_PHP_VERSIONS = ['8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4', '7.2', '7.0']
+const KNOWN_PHP_VERSIONS = ['8.6', '8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4', '7.2', '7.0']
 
 const uninstalledServices = computed(() =>
   store.states.filter(

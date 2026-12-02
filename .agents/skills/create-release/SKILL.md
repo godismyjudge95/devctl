@@ -14,7 +14,7 @@ There are three independent release types in this repo:
 | Release type | Tag format | GitHub Actions triggered | Binary attached |
 |---|---|---|---|
 | devctl binary | `v1.2.3` | `release.yml` | `devctl-linux-x86_64` and `devctl-macos-aarch64` |
-| PHP binaries | `php-binaries-YYYYMMDD.N` | `build-php.yml` | `php-{ver}-{cli,fpm}-linux-x86_64` for 7.0–8.5, `php-{ver}-{cli,fpm}-macos-aarch64` for 8.0–8.5, plus `php-binaries.json` |
+| PHP binaries | `php-binaries-YYYYMMDD.N` | `build-php.yml` | `php-{ver}-{cli,fpm}-linux-x86_64` for 7.0–8.6, `php-{ver}-{cli,fpm}-macos-aarch64` for 8.0–8.6, plus `php-binaries.json` |
 | Postgres extensions | `pg-extensions-YYYYMMDD.N` | `build-pg-extensions.yml` | `pg-extensions-pg{PG}-{linux-x86_64,linux-aarch64,macos-aarch64}.tar.gz` |
 
 They are independent — you can do either or both. PHP binaries now use unique immutable tags, and devctl discovers the newest `php-binaries-*` release plus its `php-binaries.json` manifest at install/update time.
@@ -119,14 +119,20 @@ Release PHP binaries **separately** from the devctl binary. Do this when:
 
 PHP binaries use unique immutable tags such as `php-binaries-20260422.1`. Publishing a new PHP binaries release does not replace older ones; devctl discovers the newest matching release automatically.
 
-**Compile 8.x locally first.** GitHub Actions is a terrible place to iterate on static-php-cli failures. Prove the current extension list before tagging:
+**Compile 8.x locally first.** GitHub Actions is a terrible place to iterate on static-php-cli failures. `scripts/php8-build.sh <minor>` is the build that CI runs: it clones static-php-cli (`PHP8_SPC_REF` in `scripts/php8-exts.sh`, now v3), patches it, builds the CLI, FPM, and `xdebug.so`, and fails when a required module is missing, `xdebug.so` does not load, or (Linux) a binary needs a shared library other than glibc, libstdc++, libgcc_s, or zlib. Set `GITHUB_TOKEN` (`GITHUB_TOKEN=$(gh auth token)`): spc reads many sources from api.github.com, and the unauthenticated limit is 60 requests per hour.
 
 ```sh
-scripts/local-build-php8.sh 8.4          # Linux (Docker / ubuntu:24.04, glibc, like CI)
-scripts/local-build-php8-macos.sh 8.4    # macOS Apple silicon (native ./bin/spc)
+scripts/php8-build.sh 8.6                  # macOS Apple silicon, natively
+SPC_DIR=/work/spc OUT_DIR=/work/dist scripts/php8-build.sh 8.6   # Linux: Ubuntu 24.04 x86_64 only
 ```
 
-PHP 8.0 **is** compiled. Prove it with `scripts/local-build-php8.sh 8.0` after changing `scripts/patch-spc-for-php80.sh`. Keep the 8.0 pins (libxml2 2.12.10, libxslt 1.1.39, ICU 70.1, ImageMagick 7.1.2-30, imagick 3.8.1). After download, drop the zstd and brotli stub files (PHP 8.0 gen_stub cannot parse `const`; `zstd.c` / `brotli.c` already ship inline arginfo). Do not add protobuf or opentelemetry on 8.0 (current PECL needs PHP 8.1+). Do not add pcov on 8.0 (PECL cfg/704 zend_cfg fails the in-tree static make). Fix any 8.0–8.5 compile errors in `build-php.yml` / `scripts/php8-exts.sh` / `scripts/patch-spc-for-php8.sh` / `scripts/patch-spc-for-php80.sh` / the local script, then tag. The 8.1–8.5 list must keep **mysqli**, **sodium**, **spx**, **pcov**, and **opentelemetry** (the request inspector agent, `php/inspector.php`, gets all its hooks from it). The 8.0 list must keep **mysqli**, **sodium**, and **spx**. Keep the libaom v3.12.1 and libevent 2.1.12 pins in `patch-spc-for-php8.sh` (current spc defaults fail the imagick/event compile). static-php-cli marks pcov shared-only; the patch enables a static compile (extract into `php-src/ext/pcov`, plus `config/spc-pcov-static.php` so config.m4 does not call php-config or overwrite `PHP_VERSION`).
+Run Linux builds on Ubuntu 24.04 x86_64 (glibc 2.39, the CI runner). A newer distro raises the glibc floor of the binaries. On a Mac, use an Ubuntu 24.04 amd64 chroot in the VMPal "Linux" VM: Rosetta runs it (`/proc/sys/fs/binfmt_misc/rosetta`). Unpack `ubuntu-base-24.04.*-base-amd64.tar.gz` from cdimage.ubuntu.com into `/srv/u2404`, bind-mount `/proc`, `/sys`, `/dev`, `/dev/pts`, and `/media/rosetta` into it (Rosetta needs `/proc/self/exe`), bind-mount the repo, and apt-get install build-essential, git, curl, python3, cmake, pkg-config, autoconf, automake, autopoint, bison, flex, libtool, re2c. spc needs PHP 8.4+: use the devctl `php-8.5-cli-linux-x86_64` release asset as `/usr/local/bin/php`, plus composer.phar.
+
+`scripts/php8-exts.sh` is the build table: PHP patch release per minor, extension list, required modules, and per-minor source overrides. Keep **mysqli**, **sodium**, **spx**, **pcov**, and **opentelemetry** on every minor (the request inspector agent, `php/inspector.php`, gets all its hooks from opentelemetry). swoole is on 8.2–8.5 only (no PHP 8.6 support yet); without swoole a minor gets pdo_pgsql and pdo_sqlite. On 8.6, APCu, phpredis, SPX, and Xdebug come from pinned pre-release sources because no release supports 8.6 yet. Remove each override when its release comes out.
+
+`scripts/patch-spc-for-php8.sh` edits the spc checkout (an external spc registry cannot change core packages): pcov becomes a static extension, a `pcov` package class makes its config.m4 read `PHP_VERSION_ID` (php-config does not exist in-tree), and the SPX class passes `--enable-spx` for the 0.5 branch and strips its global CFLAGS (`-Werror`, `-march=native`, `-std=c11`). `php8-build.sh` also drops spc's `-dead_strip` / `--gc-sections` from `SPC_DEFAULT_LDFLAGS`: with it, the link removes PHP API that only shared extensions call, and `xdebug.so` does not load.
+
+PHP 8.0 is not compiled any more. 8.0.30 is the last 8.0 release and spc v3 builds 8.1+ only. The `carry-80` job copies the 8.0 assets of `php-binaries-20261109.1` into each new release. PHP 7.x still builds with spc 2.3.0 (`build-legacy`).
 
 ### 2.1 Choose the PHP binaries tag
 
@@ -154,7 +160,7 @@ gh release create "$PHP_TAG" \
   --notes "Updated to static-php-cli main as of $(date +%Y-%m-%d); <describe what changed>"
 ```
 
-`build-php.yml` fires automatically (the tag starts with `php-binaries`). It builds Linux 7.x plus Linux and macOS 8.0–8.5 in parallel (same custom 8.x extension set: mysqli/sodium/spx/pcov; 8.2+ also swoole). macOS 7.x is not built. Every 8.x row also builds `xdebug.so` (`--build-shared=xdebug`, Xdebug pinned to 3.5.3 in `patch-spc-for-php8.sh`) and fails if it does not load into the built CLI and FPM. Linux 8.x rows run spc natively on `ubuntu-24.04` with `SPC_LIBC=glibc`: glibc and libstdc++ link dynamically, everything else statically, and the binaries need glibc 2.38 or newer (Ubuntu 24.04+, Debian 13+). The Linux rows fail if a binary needs a shared library other than glibc, libstdc++, libgcc_s, or zlib, and log the highest `GLIBC_` symbol version they need. Do not move the Linux rows to a newer runner without accepting a higher glibc floor. Linux 7.x stays static musl (spc 2.3.0, Alpine) without Xdebug. The job attaches the binaries plus `php-binaries.json`.
+`build-php.yml` fires automatically (the tag starts with `php-binaries`). It builds Linux 7.x plus Linux and macOS 8.1–8.6 in parallel with `scripts/php8-build.sh`, and copies the 8.0 assets (`carry-80`). macOS 7.x is not built. Every 8.x row also builds `xdebug.so` and fails if it does not load into the built CLI and FPM. Linux 8.x rows run spc natively on `ubuntu-24.04` with spc's native gcc toolchain: glibc and libstdc++ link dynamically, everything else statically, and the binaries need the runner's glibc (2.39) or newer. The script logs the highest `GLIBC_` symbol version they need. Do not move the Linux rows to a newer runner without accepting a higher glibc floor. Linux 7.x stays static musl (spc 2.3.0, Alpine) without Xdebug. The job attaches the binaries plus `php-binaries.json`.
 
 If no `build-php.yml` run starts within a few minutes of publishing (this happened for `php-binaries-20261109.1`), start it on the tag. A manual run on a `php-binaries-*` ref uploads to that release and writes the manifest:
 
@@ -162,7 +168,7 @@ If no `build-php.yml` run starts within a few minutes of publishing (this happen
 gh workflow run build-php.yml --ref "$PHP_TAG"
 ```
 
-Before tagging, prove the workflow with a manual run on main (`gh workflow run build-php.yml --ref main`). That run builds every row and uploads nothing. GitHub release downloads sometimes return 504 for minutes. The download steps retry three times, and the 8.x download uses `--no-alt` so a failed pinned source (ICU 70.1, libevent 2.1.12) fails the row instead of being replaced by spc's newest version. Rerun a row that still fails on 504.
+Before tagging, prove the workflow with a manual run on main (`gh workflow run build-php.yml --ref main`). That run builds every row and uploads nothing. GitHub release downloads sometimes return 504 for minutes. spc retries each download five times. Rerun a row that still fails on 504.
 
 ### 2.4 Verify
 
@@ -183,6 +189,8 @@ php-8.4-cli-linux-x86_64 / php-8.4-fpm-linux-x86_64 / php-8.4-xdebug-linux-x86_6
 php-8.4-cli-macos-aarch64 / php-8.4-fpm-macos-aarch64 / php-8.4-xdebug-macos-aarch64.so
 php-8.5-cli-linux-x86_64 / php-8.5-fpm-linux-x86_64 / php-8.5-xdebug-linux-x86_64.so
 php-8.5-cli-macos-aarch64 / php-8.5-fpm-macos-aarch64 / php-8.5-xdebug-macos-aarch64.so
+php-8.6-cli-linux-x86_64 / php-8.6-fpm-linux-x86_64 / php-8.6-xdebug-linux-x86_64.so
+php-8.6-cli-macos-aarch64 / php-8.6-fpm-macos-aarch64 / php-8.6-xdebug-macos-aarch64.so
 php-binaries.json
 ```
 
