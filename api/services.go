@@ -768,17 +768,14 @@ func (s *Server) handlePHPServiceUpdate(w http.ResponseWriter, r *http.Request, 
 		sendSSE(w, flusher, "error", map[string]string{"error": err.Error()})
 		return
 	}
-	manifest := s.GetPHPLatestManifest()
-	if manifest == nil || manifest.PHPVersions == nil {
-		s.refreshPHPLatestManifest(r.Context())
-		manifest = s.GetPHPLatestManifest()
-	}
+	manifest := s.latestPHPManifestForUpdate(r.Context())
 	if manifest == nil || manifest.PHPVersions[ver] == "" {
 		sendSSE(w, flusher, "error", map[string]string{"error": fmt.Sprintf("no PHP release metadata for %s", ver)})
 		return
 	}
 	latest := manifest.PHPVersions[ver]
 	if !php.UpdateAvailable(ver, current, s.serverRoot, manifest) {
+		sendSSE(w, flusher, "output", fmt.Sprintf("PHP %s is already at %s, the newest release\n", ver, current))
 		sendSSE(w, flusher, "done", map[string]string{"status": "ok"})
 		return
 	}

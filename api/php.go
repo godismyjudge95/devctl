@@ -192,6 +192,19 @@ func (s *Server) enrichPHPVersions(ctx context.Context, versions []php.Version) 
 	}
 }
 
+// latestPHPManifestForUpdate asks GitHub for the newest PHP release. An update
+// is a user action, so it must see a release published after the last
+// scheduled check. When GitHub fails, it uses the cached manifest.
+func (s *Server) latestPHPManifestForUpdate(ctx context.Context) *php.ReleaseManifest {
+	manifest, err := php.LatestReleaseManifest(ctx)
+	if err != nil {
+		log.Printf("php update: %v; using the cached release manifest", err)
+		return s.GetPHPLatestManifest()
+	}
+	s.SetPHPLatestManifest(manifest)
+	return manifest
+}
+
 func (s *Server) refreshPHPLatestManifest(ctx context.Context) {
 	manifest, err := php.LatestReleaseManifest(ctx)
 	if err != nil {
