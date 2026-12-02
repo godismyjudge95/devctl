@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -75,11 +76,17 @@ func (s *Server) handleGetSelfUpdateStatus(w http.ResponseWriter, r *http.Reques
 // runs only at 3am, so a manual check must not depend on it.
 func (s *Server) handleCheckSelfUpdate(w http.ResponseWriter, r *http.Request) {
 	latest, err := selfupdate.LatestVersion(r.Context())
-	if err != nil {
+	switch {
+	case errors.Is(err, selfupdate.ErrBinaryNotPublished):
+		// A release without its binary is not an update yet. Keep what an
+		// earlier check found.
+		log.Printf("selfupdate: check: %v", err)
+	case err != nil:
 		writeError(w, err.Error(), http.StatusBadGateway)
 		return
+	default:
+		s.SetSelfLatestVersion(latest)
 	}
-	s.SetSelfLatestVersion(latest)
 	s.handleGetSelfUpdateStatus(w, r)
 }
 

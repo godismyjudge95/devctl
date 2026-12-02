@@ -8,8 +8,10 @@ package selfupdate
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,13 +30,44 @@ const (
 // GithubDownloadBase is a var so tests can point downloads at a fake server.
 var GithubDownloadBase = "https://github.com/godismyjudge95/devctl/releases/download"
 
-// LatestVersion returns the latest devctl release tag (e.g. "v0.3.0"). When
-// the GitHub API rate-limits, it reads the tag from the releases/latest
-// redirect.
+// ErrBinaryNotPublished means the latest release has no binary for this
+// platform yet: the release build has not attached it. There is no update to
+// offer until it does.
+var ErrBinaryNotPublished = errors.New("selfupdate: the latest release has no binary for this platform yet")
+
+// LatestVersion returns the latest devctl release tag (e.g. "v0.3.0") when
+// that release has the binary for this platform. When the GitHub API
+// rate-limits, it reads the tag from the releases/latest redirect.
 func LatestVersion(ctx context.Context) (string, error) {
 	tag, err := githubapi.LatestTag(ctx, githubRepo)
 	if err != nil {
 		return "", fmt.Errorf("selfupdate: %w", err)
+	}
+	return installableVersion(ctx, tag)
+}
+
+// installableVersion returns tag when its binary for this platform can be
+// downloaded, and ErrBinaryNotPublished when GitHub answers 404. It asks the
+// download URL, not the API, so it does not count against the API rate limit.
+func installableVersion(ctx context.Context, tag string) (string, error) {
+	url := GithubDownloadBase + "/" + tag + "/" + releaseAssetName(runtime.GOOS)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("selfupdate: %w", err)
+	}
+	req.Header.Set("User-Agent", "devctl/1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("selfupdate: check %s: %w", url, err)
+	}
+	resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return "", fmt.Errorf("%w (%s)", ErrBinaryNotPublished, tag)
+	case resp.StatusCode != http.StatusOK:
+		return "", fmt.Errorf("selfupdate: check %s: HTTP %d", url, resp.StatusCode)
 	}
 	return tag, nil
 }

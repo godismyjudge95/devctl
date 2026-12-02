@@ -7,6 +7,7 @@
 - PHP 8.6 can be installed (`php-binaries-20261202.1`). PHP 8.1–8.6 now build with static-php-cli 3.0.0: 8.1.34, 8.2.36, 8.3.37, 8.4.28, 8.5.13, 8.6.0. Linux 8.x binaries need glibc 2.38 or newer (Ubuntu 24.04+, Debian 13+).
 - Fixed: on macOS, PHP curl to `https://*.test` could fail TLS. libcurl used c-ares, which ignores `/etc/resolver/test`, so `*.test` resolved through the network DNS. libcurl now uses the system resolver.
 - Fixed: a PHP update right after a new PHP binaries release did nothing and still printed "updated". The update now asks GitHub for the newest release first, and says when PHP is already current.
+- Fixed: devctl offered a self-update as soon as a release was published, before the release build attached its binary, and the update then failed. It now offers a release only when the binary for this platform can be downloaded.
 - Fixed: `devctl devctl:update` printed "Version check not yet complete" until the daily 3am check ran. It now asks GitHub at once (`POST /api/self/update/check`), and falls back to the `releases/latest` redirect when the API rate-limits. `devctl devctl:update --check` only reports a newer release.
 
 ## v0.19.1 — 2026-11-09
