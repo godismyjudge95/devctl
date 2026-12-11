@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.21.0 — 2026-12-11
+
+- `php` uses the PHP version of the site in the current directory. In a site directory or one of its subdirectories, `php artisan migrate` runs the site's version. Outside a site, `php` runs the `default_php_version` setting. When the setting is empty, `php` runs the newest installed version. `bin/php` asks the daemon which version to run. If the daemon is not running, `php` waits up to 15 seconds and then stops with an error. `php8.4` and the other versioned binaries do not change.
+- New sites (create and auto-discovery) use the same default PHP version as `php`.
+- The seeded `default_php_version` value `8.3` was not used by devctl. A migration clears it, so the default is the newest installed version. Set a different version with `devctl settings:set default_php_version=8.4`. The settings API rejects a value that is not a PHP version.
+
 ## v0.20.0 — 2026-12-02
 
 - PHP 8.6 can be installed (`php-binaries-20261202.1`). PHP 8.1–8.6 now build with static-php-cli 3.0.0: 8.1.34, 8.2.36, 8.3.37, 8.4.28, 8.5.13, 8.6.0. Linux 8.x binaries need glibc 2.38 or newer (Ubuntu 24.04+, Debian 13+).
