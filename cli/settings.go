@@ -16,6 +16,7 @@ var settingsKeys = []string{
 	"dns_port",
 	"dns_target_ip",
 	"dns_tld",
+	"default_php_version",
 }
 
 func init() {

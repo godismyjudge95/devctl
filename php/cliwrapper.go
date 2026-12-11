@@ -35,8 +35,8 @@ func writeCLIWrapper(wrapperPath, cliBin, serverRoot string) error {
 	return nil
 }
 
-// EnsureCLIWrappers writes bin/php{ver} and bin/php wrappers for every
-// installed version that has a CLI binary.
+// EnsureCLIWrappers writes the bin/php{ver} wrapper for every installed
+// version that has a CLI binary, and the bin/php shim.
 func EnsureCLIWrappers(serverRoot string) error {
 	versions, err := InstalledVersions(serverRoot)
 	if err != nil {
@@ -52,5 +52,5 @@ func EnsureCLIWrappers(serverRoot string) error {
 			return err
 		}
 	}
-	return UpdateGlobalSymlink(serverRoot)
+	return EnsureCLIShim(serverRoot)
 }

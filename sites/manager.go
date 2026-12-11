@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,7 +70,7 @@ type CreateSiteInput struct {
 // Create inserts a site into the DB and provisions its Caddy vhost.
 func (m *Manager) Create(ctx context.Context, input CreateSiteInput) (dbq.Site, error) {
 	if input.PHPVersion == "" && input.Proxy == nil {
-		input.PHPVersion = m.latestPHPVersion()
+		input.PHPVersion = m.defaultPHPVersion(ctx)
 	}
 
 	aliases, _ := json.Marshal(input.Aliases)
@@ -206,7 +207,6 @@ func (m *Manager) AutoDiscover(ctx context.Context, dirPath string) error {
 	input := CreateSiteInput{
 		Domain:         domain,
 		RootPath:       dirPath,
-		PHPVersion:     m.latestPHPVersion(),
 		PublicDir:      DetectPublicDir(dirPath),
 		Aliases:        nil,
 		HTTPS:          true,
@@ -463,15 +463,22 @@ func DomainToID(domain string) string {
 	return id
 }
 
-// latestPHPVersion returns the newest installed PHP version string (e.g. "8.4").
-// Returns an empty string if no PHP versions are installed or the scan fails.
-func (m *Manager) latestPHPVersion() string {
+// defaultPHPVersion is the PHP version for a new site that names none. It
+// returns "" when no PHP version is installed or the scan fails.
+func (m *Manager) defaultPHPVersion(ctx context.Context) string {
 	versions, err := php.InstalledVersions(m.serverRoot)
-	if err != nil || len(versions) == 0 {
+	if err != nil {
 		return ""
 	}
-	// InstalledVersions returns versions sorted newest-first.
-	return versions[0].Version
+	installed := make([]string, len(versions))
+	for i, v := range versions {
+		installed[i] = v.Version
+	}
+	setting, err := m.db.GetSetting(ctx, "default_php_version")
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		fmt.Printf("sites: read default_php_version: %v\n", err)
+	}
+	return php.DefaultVersion(setting, installed)
 }
 
 // PruneStale removes any site whose root_path no longer exists on disk.

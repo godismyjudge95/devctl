@@ -370,7 +370,7 @@ php_admin_value[auto_prepend_file] = %s
 		if err := writeCLIWrapper(filepath.Join(paths.BinDir(serverRoot), "php"+ver), cliBin, serverRoot); err != nil {
 			log.Printf("php: write cli wrapper for %s: %v", ver, err)
 		}
-		if err := UpdateGlobalSymlink(serverRoot); err != nil {
+		if err := EnsureCLIShim(serverRoot); err != nil {
 			log.Printf("php: %v", err)
 		}
 	}

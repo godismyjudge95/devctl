@@ -68,6 +68,9 @@ func FPMLogPath(ver, serverRoot string) string {
 
 var versionRe = regexp.MustCompile(`^(\d+\.\d+)$`)
 
+// IsVersion reports whether v is a major.minor PHP version such as 8.4.
+func IsVersion(v string) bool { return versionRe.MatchString(v) }
+
 // InstalledVersions scans {serverRoot}/php/ for installed PHP versions.
 // A version is considered installed if its php-fpm binary exists.
 // Returns them sorted newest-first.
@@ -106,32 +109,4 @@ func InstalledVersions(serverRoot string) ([]Version, error) {
 	})
 
 	return versions, nil
-}
-
-// UpdateGlobalSymlink points {serverRoot}/bin/php at a wrapper for the
-// highest installed PHP version that has a CLI binary present. If no versions
-// have a CLI binary the wrapper is removed. Errors are non-fatal — callers
-// should log but continue.
-func UpdateGlobalSymlink(serverRoot string) error {
-	globalLink := filepath.Join(paths.BinDir(serverRoot), "php")
-
-	versions, err := InstalledVersions(serverRoot)
-	if err != nil {
-		return fmt.Errorf("update global php wrapper: %w", err)
-	}
-
-	_ = os.Remove(globalLink)
-
-	for _, v := range versions {
-		cliBin := filepath.Join(PHPDir(v.Version, serverRoot), "php")
-		if _, statErr := os.Stat(cliBin); statErr != nil {
-			continue
-		}
-		if err := writeCLIWrapper(globalLink, cliBin, serverRoot); err != nil {
-			return fmt.Errorf("update global php wrapper: %w", err)
-		}
-		return nil
-	}
-
-	return nil
 }

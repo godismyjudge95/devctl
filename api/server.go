@@ -208,6 +208,7 @@ func (s *Server) registerRoutes() {
 
 	// PHP
 	s.mux.HandleFunc("GET /api/php/versions", s.handleGetPHPVersions)
+	s.mux.HandleFunc("GET /api/php/cli", s.handleGetPHPCLI)
 	s.mux.HandleFunc("POST /api/php/versions/{ver}/install", s.handleInstallPHP)
 	s.mux.HandleFunc("DELETE /api/php/versions/{ver}", s.handleUninstallPHP)
 	s.mux.HandleFunc("POST /api/php/versions/{ver}/start", s.handlePHPFPMStart)

@@ -98,6 +98,12 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "php-shim":
+			if err := cli.RunPHPShim(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "devctl: %v\n", err)
+				os.Exit(1)
+			}
+			return
 		case "open":
 			if err := runOpen(); err != nil {
 				fmt.Fprintf(os.Stderr, "devctl open: %v\n", err)
@@ -246,6 +252,9 @@ func run() error {
 	}
 	if err := node.EnsureShims(cfg.ServerRoot); err != nil {
 		log.Printf("startup: node shims: %v", err)
+	}
+	if err := php.EnsureCLIShim(cfg.ServerRoot); err != nil {
+		log.Printf("startup: %v", err)
 	}
 	done()
 

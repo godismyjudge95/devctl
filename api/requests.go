@@ -26,6 +26,17 @@ var settingChecks = map[string]func(string) (string, error){
 	"inspector_slow_query_ms":   checkNonNegative,
 	"inspector_slow_request_ms": checkNonNegative,
 	"editor_url":                checkEditorURL,
+	"default_php_version":       checkPHPVersion,
+}
+
+// checkPHPVersion accepts "" (the newest installed version) or a version
+// such as 8.4. An uninstalled version is accepted: DefaultVersion falls back.
+func checkPHPVersion(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v != "" && !php.IsVersion(v) {
+		return "", fmt.Errorf("must be empty or a PHP version such as 8.4")
+	}
+	return v, nil
 }
 
 func checkBool(v string) (string, error) {

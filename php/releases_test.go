@@ -609,10 +609,6 @@ func TestNewGitHubRequest_SetsBearerToken(t *testing.T) {
 	}
 }
 
-func TestMain(m *testing.M) {
-	os.Exit(m.Run())
-}
-
 func TestUpdateAvailable(t *testing.T) {
 	root := t.TempDir()
 	m := &ReleaseManifest{

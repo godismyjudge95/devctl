@@ -103,8 +103,8 @@ func Install(ctx context.Context, ver string, serverRoot string, siteUser string
 		fmt.Printf("php: configure prepend for %s: %v\n", ver, err)
 	}
 
-	// 8. Update {serverRoot}/bin/php to point at the highest installed version.
-	if err := UpdateGlobalSymlink(serverRoot); err != nil {
+	// 8. Write the {serverRoot}/bin/php shim.
+	if err := EnsureCLIShim(serverRoot); err != nil {
 		fmt.Printf("php: %v\n", err)
 	}
 
@@ -148,8 +148,8 @@ func Uninstall(ctx context.Context, ver string, serverRoot string) error {
 		return fmt.Errorf("php %s: remove dir: %w", ver, err)
 	}
 
-	// Update {serverRoot}/bin/php to point at the new highest installed version.
-	if err := UpdateGlobalSymlink(serverRoot); err != nil {
+	// Remove the {serverRoot}/bin/php shim when no PHP CLI is left.
+	if err := EnsureCLIShim(serverRoot); err != nil {
 		fmt.Printf("php: %v\n", err)
 	}
 

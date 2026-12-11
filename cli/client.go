@@ -667,6 +667,31 @@ func (c *Client) ListPHPVersions() ([]PHPVersion, error) {
 	return out, c.get("/api/php/versions", &out)
 }
 
+// PHPCLI is the PHP CLI that runs in a directory. Site is "" outside every
+// site. Bin is the bin/php{version} wrapper.
+type PHPCLI struct {
+	Version string `json:"version"`
+	Site    string `json:"site"`
+	Bin     string `json:"bin"`
+}
+
+// GetPHPCLI asks the daemon which PHP CLI runs in dir, an absolute path.
+// A transport error wraps the dial error, so callers can test for
+// syscall.ECONNREFUSED.
+func (c *Client) GetPHPCLI(dir string) (PHPCLI, error) {
+	var out PHPCLI
+	path := "/api/php/cli?dir=" + url.QueryEscape(dir)
+	resp, err := c.http.Get(c.base + path)
+	if err != nil {
+		return out, fmt.Errorf("GET %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return out, apiError(resp)
+	}
+	return out, json.NewDecoder(resp.Body).Decode(&out)
+}
+
 func phpSettingsPath(version string) string {
 	if version == "" {
 		return "/api/php/settings"

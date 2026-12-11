@@ -405,7 +405,7 @@ Click the file icon on any PHP-FPM row in the Services tab to open the full-scre
 On each PHP version install, devctl creates:
 
 - `{serverRoot}/bin/php{version}` — version-specific CLI wrapper (e.g. `php8.4`)
-- `{serverRoot}/bin/php` — always wraps the highest installed version
+- `{serverRoot}/bin/php` — runs the PHP version of the site that contains the current directory. Outside a site, or in a site with no PHP version, it runs the `default_php_version` setting, or the newest installed version when the setting is empty. It asks the devctl daemon which version to run, so the daemon must be running. New sites with no PHP version get the same default. Change it with `devctl settings:set default_php_version=8.4`.
 
 The wrappers load that version's `php.ini` and set `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, and `AWS_CA_BUNDLE` so Artisan and the AWS SDK trust `https://*.test`.
 

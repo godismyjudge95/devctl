@@ -224,7 +224,7 @@ func generateEnvGuide() string {
 	sb.WriteString("Do not use Laravel Sail, Laravel Herd, Valet, or Docker Compose for this PHP stack.\n\n")
 	sb.WriteString("This machine uses **devctl**. Command names use a colon: `devctl sites:list`.\n")
 	sb.WriteString("Space form (`devctl sites list`) is wrong.\n\n")
-	sb.WriteString("`php` on PATH is the wrapper at `" + bin + "/php`. You may call that path directly.\n\n")
+	sb.WriteString("`php` on PATH is `" + bin + "/php`. In a site directory it runs the PHP version set for that site. Outside a site it runs the `default_php_version` setting, or the newest installed version when the setting is empty. It needs the devctl daemon running. You may call that path directly.\n\n")
 	sb.WriteString("## First commands\n\n")
 	sb.WriteString("```sh\n")
 	sb.WriteString("devctl sites:list --json\n")
