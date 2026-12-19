@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.22.0 — 2026-12-19
+
+- `devctl sites:proxy` on a PHP site makes it a proxy site. The site keeps its domain, TLS, aliases, directory and workers. `devctl sites:proxy:rm` makes it a PHP site again; a proxy site without a directory is deleted. New endpoints `PUT` and `DELETE /api/sites/{id}/proxy`, and a new `.devctl.yaml` key `proxy` (a URL, or `upstream` and `preserve_host`).
+- Workers get the PATH of the user's login shell, after `{serverRoot}/bin` and before the daemon PATH. `go`, Homebrew tools and other tools from the shell profile work without a PATH prefix in the worker command.
+- Laravel Go apps (`go.mod` requires `go.laravel.com`): a new worker type `server` runs `go run . serve` with `SERVER_HOST` and `SERVER_PORT` from the site's proxy upstream. `queue` and `schedule` run `go run . queue:work` and `go run . schedule:work`. A new `.devctl.yaml` key `app_dir` sets the directory where workers run. Sites show the `laravel-go` framework, and `devctl doctor` checks that Go is installed.
+- `devctl sites:tailnet <domain> [--port=443]` serves a site with HTTPS on this machine's Tailscale name, through `tailscale serve`. The app server stays on 127.0.0.1. `devctl sites:tailnet:rm` stops it. Deleting the site stops it too. The tailnet must issue HTTPS certificates.
+- Fixed: on macOS, the devctl block in `AGENTS.md` and the skill used `~/ddev/sites/server/bin` when `DEVCTL_SERVER_ROOT` was not set. They now use `~/Code/sites/server/bin`.
+
 ## v0.21.0 — 2026-12-11
 
 - `php` uses the PHP version of the site in the current directory. In a site directory or one of its subdirectories, `php artisan migrate` runs the site's version. Outside a site, `php` runs the `default_php_version` setting. When the setting is empty, `php` runs the newest installed version. `bin/php` asks the daemon which version to run. If the daemon is not running, `php` waits up to 15 seconds and then stops with an error. `php8.4` and the other versioned binaries do not change.
