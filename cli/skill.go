@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/danielgormly/devctl/paths"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -258,14 +259,19 @@ func generateEnvGuide() string {
 	sb.WriteString("`node`, `npm`, and `npx` in `" + bin + "` use the Node version of the project in the cwd: `.nvmrc`, then `.node-version`, then `package.json` `engines.node`.\n")
 	sb.WriteString("Without a version file they use the newest installed LTS. Install versions with `devctl node:install <version>`. Do not run `nvm use`.\n\n")
 	sb.WriteString("## Workers\n\n")
-	sb.WriteString("devctl keeps queue, horizon, schedule, vite, and custom processes running for a site and restarts them when they crash. ")
-	sb.WriteString("Use `devctl workers:add <domain> queue` instead of a long-running `php artisan queue:work` or `npm run dev` in a shell. Read output with `devctl workers:logs <domain> <type>`.\n\n")
+	sb.WriteString("devctl keeps server, queue, horizon, schedule, vite, and custom processes running for a site and restarts them when they crash. ")
+	sb.WriteString("Use `devctl workers:add <domain> queue` instead of a long-running `php artisan queue:work` or `npm run dev` in a shell. Read output with `devctl workers:logs <domain> <type>`. ")
+	sb.WriteString("Workers get the PATH of the user's login shell, so `go` and Homebrew tools work without a PATH prefix. ")
+	sb.WriteString("In a Laravel Go app (`go.mod` requires `go.laravel.com`), `queue` and `schedule` run `go run . queue:work` and `go run . schedule:work`, and `server` runs `go run . serve` on the port of the site's proxy.\n\n")
 	sb.WriteString("## Project config\n\n")
-	sb.WriteString("When the `project_config_enabled` setting is on, a `.devctl.yaml` in the site root (and an uncommitted `.devctl.local.yaml` on top) sets the site's `php`, `node`, `public_dir`, `https`, `cors`, `aliases`, `spx`, `workers`, and the `services` it needs. ")
+	sb.WriteString("When the `project_config_enabled` setting is on, a `.devctl.yaml` in the site root (and an uncommitted `.devctl.local.yaml` on top) sets the site's `php`, `node`, `public_dir`, `app_dir` (where workers run), `proxy`, `https`, `cors`, `aliases`, `spx`, `workers`, and the `services` it needs. ")
 	sb.WriteString("devctl applies it within a few seconds of a change. Edit that file, not `sites:php` or `workers:add`, for the values it sets. `devctl sites:config:init <domain>` writes one from the current settings.\n\n")
 	sb.WriteString("## Proxy sites\n\n")
 	sb.WriteString("A `.test` name with HTTPS for a dev server on a local port (Vite, Node, Go) is `devctl sites:proxy <name>.test http://localhost:<port>`. ")
-	sb.WriteString("WebSockets pass through. Do not edit the Caddy config. Remove it with `devctl sites:proxy:rm <name>.test`.\n\n")
+	sb.WriteString("WebSockets pass through. Do not edit the Caddy config. Remove it with `devctl sites:proxy:rm <name>.test`. ")
+	sb.WriteString("`sites:proxy` on an existing PHP site makes it a proxy site and keeps its directory and workers; `sites:proxy:rm` makes it a PHP site again.\n\n")
+	sb.WriteString("## Tailnet\n\n")
+	sb.WriteString("A phone on the Tailscale tailnet cannot resolve `*.test`. `devctl sites:tailnet <domain> [--port=443]` serves the site with HTTPS on this machine's tailnet name; keep the app server on 127.0.0.1. Stop it with `devctl sites:tailnet:rm <domain>`.\n\n")
 	sb.WriteString("## Browser TLS\n\n")
 	sb.WriteString("Caddy uses an internal CA. For `https://*.test`, ignore certificate errors.\n\n")
 	sb.WriteString("## New projects\n\n")
@@ -357,9 +363,9 @@ func serverBinDir() string {
 	}
 	home, err := userHome()
 	if err != nil {
-		return filepath.Join("ddev", "sites", "server", "bin")
+		return paths.BinDir(paths.DefaultServerRoot(""))
 	}
-	return filepath.Join(home, "ddev", "sites", "server", "bin")
+	return paths.BinDir(paths.DefaultServerRoot(home))
 }
 
 func userHome() (string, error) {

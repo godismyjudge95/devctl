@@ -1,6 +1,7 @@
 package sites
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -23,13 +24,15 @@ type SiteInspection struct {
 //  3. composer.json contains "statamic/cms"                 → statamic, public_dir=public
 //  4. artisan file present                                   → laravel,   public_dir=public
 //  5. composer.json contains "illuminate/foundation"        → laravel,   public_dir=public
-//  6. composer.json contains "craftcms/cms" or "craft" file → craft,     public_dir=web
-//  7. drupal/core, core/lib/Drupal.php, or web/core/...     → drupal,    public_dir=web (composer) or ""
-//  8. wp-config.php, web/wp-config.php, or wp-config-sample → wordpress, public_dir=web (Bedrock) or ""
-//  9. index.php contains "wp-blog-header" or "wp-load.php"  → wordpress, public_dir=""
+//  6. go.mod requires go.laravel.com                       → laravel-go, public_dir=""
+//  7. composer.json contains "craftcms/cms" or "craft" file → craft,     public_dir=web
+//  8. drupal/core, core/lib/Drupal.php, or web/core/...     → drupal,    public_dir=web (composer) or ""
+//  9. wp-config.php, web/wp-config.php, or wp-config-sample → wordpress, public_dir=web (Bedrock) or ""
 //
-// 10. composer.json contains "symfony/framework-bundle"     → symfony,   public_dir=public
-// 11. otherwise                                              → "",        DetectPublicDir fallback
+// 10. index.php contains "wp-blog-header" or "wp-load.php"  → wordpress, public_dir=""
+//
+// 11. composer.json contains "symfony/framework-bundle"     → symfony,   public_dir=public
+// 12. otherwise                                              → "",        DetectPublicDir fallback
 func InspectPath(rootPath string) SiteInspection {
 	framework := DetectFramework(rootPath)
 	publicDir := DetectPublicDir(rootPath)
@@ -71,29 +74,33 @@ func DetectFramework(rootPath string) string {
 	if composerRequires(rootPath, "illuminate/foundation") {
 		return "laravel"
 	}
-	// 6. Craft CMS
+	// 6. go.mod requires go.laravel.com → Laravel Go (no PHP)
+	if GoModRequires(rootPath, "go.laravel.com") {
+		return "laravel-go"
+	}
+	// 7. Craft CMS
 	if composerRequires(rootPath, "craftcms/cms") || inspectFileExists(filepath.Join(rootPath, "craft")) {
 		return "craft"
 	}
-	// 7. Drupal (composer layout or unpacked tarball)
+	// 8. Drupal (composer layout or unpacked tarball)
 	if composerRequires(rootPath, "drupal/core") ||
 		composerRequires(rootPath, "drupal/core-recommended") ||
 		inspectFileExists(filepath.Join(rootPath, "core", "lib", "Drupal.php")) ||
 		inspectFileExists(filepath.Join(rootPath, "web", "core", "lib", "Drupal.php")) {
 		return "drupal"
 	}
-	// 8. WordPress (classic, Bedrock, or sample config)
+	// 9. WordPress (classic, Bedrock, or sample config)
 	if inspectFileExists(filepath.Join(rootPath, "wp-config.php")) ||
 		inspectFileExists(filepath.Join(rootPath, "wp-config-sample.php")) ||
 		inspectFileExists(filepath.Join(rootPath, "web", "wp-config.php")) {
 		return "wordpress"
 	}
-	// 9. index.php contains WordPress bootstrap calls → WordPress
+	// 10. index.php contains WordPress bootstrap calls → WordPress
 	if indexPHPContains(rootPath, "wp-blog-header") ||
 		indexPHPContains(rootPath, "wp-load.php") {
 		return "wordpress"
 	}
-	// 10. Symfony
+	// 11. Symfony
 	if composerRequires(rootPath, "symfony/framework-bundle") ||
 		composerRequires(rootPath, "symfony/runtime") {
 		return "symfony"
@@ -178,4 +185,31 @@ func indexPHPContains(rootPath, substr string) bool {
 		return false
 	}
 	return strings.Contains(string(data), substr)
+}
+
+// GoModRequires reports whether the go.mod in dir requires module, in a
+// require line or a require block.
+func GoModRequires(dir, module string) bool {
+	f, err := os.Open(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	block := false
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		switch {
+		case len(fields) == 0:
+		case block && fields[0] == ")":
+			block = false
+		case block && fields[0] == module:
+			return true
+		case fields[0] == "require" && len(fields) > 1 && fields[1] == "(":
+			block = true
+		case fields[0] == "require" && len(fields) > 1 && fields[1] == module:
+			return true
+		}
+	}
+	return false
 }

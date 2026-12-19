@@ -124,6 +124,79 @@ func TestManager_CustomWorkerRunsInSiteDirAndLogs(t *testing.T) {
 	}
 }
 
+// A custom worker finds tools on the PATH of the user's login shell, and
+// devctl's bin dir comes first.
+func TestManager_CustomWorkerGetsLoginShellPATH(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	toolDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(toolDir, "gotool"), []byte("#!/bin/sh\necho tool-ran\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	shell := filepath.Join(t.TempDir(), "loginsh")
+	script := "#!/bin/sh\necho __DEVCTL_LOGIN_ENV_START__\necho PATH=" + toolDir + ":/usr/bin:/bin\necho __DEVCTL_LOGIN_ENV_END__\n"
+	if err := os.WriteFile(shell, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	t.Setenv("PATH", "/usr/bin:/bin")
+
+	st, err := f.m.Add(ctx, f.siteID, "custom", `gotool; echo "PATH=$PATH"; exec sleep 30`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := paths.LogPath(f.serverRoot, st.LogID)
+	waitFor(t, "the tool output in the worker log", 5*time.Second, func() bool {
+		b, _ := os.ReadFile(logPath)
+		return strings.Contains(string(b), "tool-ran")
+	})
+	b, _ := os.ReadFile(logPath)
+	if want := "PATH=" + paths.BinDir(f.serverRoot) + ":" + toolDir + ":/usr/bin:/bin\n"; !strings.Contains(string(b), want) {
+		t.Errorf("worker log %q, want %q", b, want)
+	}
+}
+
+// A server worker of a Laravel Go app in the site's app dir listens on the
+// port the site's proxy sends requests to.
+func TestManager_ServerWorkerRunsInAppDirOnTheProxyPort(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	web := filepath.Join(f.siteDir, "web")
+	if err := os.MkdirAll(web, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(web, "go.mod"), []byte("module app\nrequire go.laravel.com v0.4.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	settings := `{"app_dir":"web","proxy":{"upstream":"http://localhost:8200","preserve_host":false}}`
+	if _, err := f.db.Exec(`UPDATE sites SET settings = ? WHERE id = ?`, settings, f.siteID); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := f.m.Add(ctx, f.siteID, "server", `echo "dir=$(basename "$PWD") listen=$SERVER_HOST:$SERVER_PORT"; exec sleep 30`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Status != StatusRunning {
+		t.Fatalf("status %s, error %q", st.Status, st.Error)
+	}
+	logPath := paths.LogPath(f.serverRoot, st.LogID)
+	waitFor(t, "the server worker output", 5*time.Second, func() bool {
+		b, _ := os.ReadFile(logPath)
+		return strings.Contains(string(b), "dir=web listen=127.0.0.1:8200")
+	})
+
+	if _, err := f.m.Add(ctx, f.siteID, "horizon", ""); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := f.m.List(ctx, f.siteID)
+	for _, w := range list {
+		if w.Type == "horizon" && (w.Status != StatusFailed || !strings.Contains(w.Error, "needs a laravel app")) {
+			t.Errorf("horizon in a Go app: status %s, error %q", w.Status, w.Error)
+		}
+	}
+}
+
 func TestManager_StopStartRestart(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -193,6 +266,9 @@ func TestManager_AddRejectsBadInput(t *testing.T) {
 func TestManager_FailedStartIsReportedAndBuiltinTypesAreUnique(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(f.siteDir, "artisan"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	st, err := f.m.Add(ctx, f.siteID, "queue", "")
 	if err != nil {

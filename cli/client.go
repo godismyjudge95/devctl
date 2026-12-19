@@ -172,6 +172,15 @@ type Site struct {
 	ProjectConfig *SiteProjectConfig `json:"project_config"`
 	// Proxy is nil for a PHP site.
 	Proxy *SiteProxy `json:"proxy"`
+	// Tailnet is nil while the site is not published on the tailnet.
+	Tailnet *SiteTailnet `json:"tailnet"`
+}
+
+// SiteTailnet is a site published with HTTPS on the machine's tailnet name.
+type SiteTailnet struct {
+	Port      int    `json:"port"`
+	LocalPort int    `json:"local_port"`
+	URL       string `json:"url"`
 }
 
 // SiteProxy is where a proxy site sends its requests.
@@ -474,6 +483,28 @@ func (c *Client) DeleteSite(id string) error {
 func (c *Client) UpdateSite(id string, body map[string]any) (Site, error) {
 	var out Site
 	return out, c.put("/api/sites/"+id, body, &out)
+}
+
+// SetSiteProxy makes a site a proxy site, or changes its upstream.
+func (c *Client) SetSiteProxy(id string, proxy SiteProxy) (Site, error) {
+	var out Site
+	return out, c.put("/api/sites/"+id+"/proxy", proxy, &out)
+}
+
+// RemoveSiteProxy makes a proxy site with a project directory a PHP site.
+func (c *Client) RemoveSiteProxy(id string) error {
+	return c.delete("/api/sites/" + id + "/proxy")
+}
+
+// PublishTailnet serves a site with HTTPS on the machine's tailnet name.
+func (c *Client) PublishTailnet(id string, port int) (Site, error) {
+	var out Site
+	return out, c.put("/api/sites/"+id+"/tailnet", map[string]int{"port": port}, &out)
+}
+
+// UnpublishTailnet stops serving a site on the tailnet.
+func (c *Client) UnpublishTailnet(id string) error {
+	return c.delete("/api/sites/" + id + "/tailnet")
 }
 
 func (c *Client) ListServices() ([]ServiceState, error) {

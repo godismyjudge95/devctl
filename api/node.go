@@ -34,6 +34,8 @@ type siteView struct {
 	ProjectConfig *projectConfigView `json:"project_config"`
 	// Proxy is null for a PHP site.
 	Proxy *sites.Proxy `json:"proxy"`
+	// Tailnet is null while the site is not published on the tailnet.
+	Tailnet *sites.Tailnet `json:"tailnet"`
 }
 
 func nodeFor(rootPath string, installed []node.Version) siteNode {
@@ -56,7 +58,12 @@ func (s *Server) siteViews(all []dbq.Site) []siteView {
 	}
 	out := make([]siteView, 0, len(all))
 	for _, site := range all {
-		v := siteView{Site: site, Node: nodeFor(site.RootPath, installed), Proxy: sites.ProxyFromSettings(site.Settings)}
+		v := siteView{
+			Site:    site,
+			Node:    nodeFor(site.RootPath, installed),
+			Proxy:   sites.ProxyFromSettings(site.Settings),
+			Tailnet: sites.TailnetFromSettings(site.Settings),
+		}
 		if states != nil {
 			v.ProjectConfig = projectConfigFor(site.RootPath, states)
 		}

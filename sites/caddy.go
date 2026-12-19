@@ -97,6 +97,10 @@ type VhostConfig struct {
 	// EnableCORS injects permissive Access-Control-* headers on every response.
 	// Controlled per-site via the sites.cors column (same pattern as https).
 	EnableCORS bool
+	// TailnetListen, when set (127.0.0.1:port), adds a loopback-only server
+	// that serves the site for any Host. tailscale serve publishes that port
+	// on the tailnet name.
+	TailnetListen string
 }
 
 // UpsertVhost adds or replaces a vhost route in the Caddy HTTP server config.
@@ -123,9 +127,10 @@ func (c *CaddyClient) UpsertVhost(cfg VhostConfig) error {
 	io.Copy(io.Discard, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
-		// Content updated. Now ensure/clean the redirect companion.
+		// Content updated. Now ensure/clean the redirect companion and the
+		// tailnet server.
 		c.syncHTTPSRedirect(cfg)
-		return nil
+		return c.syncTailnetServer(cfg)
 	}
 
 	// If not found, prepend to the routes array (at 0).
@@ -142,7 +147,60 @@ func (c *CaddyClient) UpsertVhost(cfg VhostConfig) error {
 	}
 
 	c.syncHTTPSRedirect(cfg)
+	return c.syncTailnetServer(cfg)
+}
+
+// tailnetServerName is the Caddy server of a vhost's tailnet listener.
+func tailnetServerName(vhostID string) string {
+	return "tailnet-" + strings.TrimPrefix(vhostID, "vhost-")
+}
+
+// syncTailnetServer adds or replaces the loopback server of cfg, or removes
+// it when cfg has no TailnetListen.
+func (c *CaddyClient) syncTailnetServer(cfg VhostConfig) error {
+	url := fmt.Sprintf("%s/config/apps/http/servers/%s", c.adminURL, tailnetServerName(cfg.ID))
+	if cfg.TailnetListen == "" {
+		c.deleteConfig(url)
+		return nil
+	}
+	body, err := json.Marshal(buildTailnetServer(cfg))
+	if err != nil {
+		return err
+	}
+	// POST sets or replaces the object at the path.
+	resp, err := c.http.Do(mustRequest("POST", url, body))
+	if err != nil {
+		return fmt.Errorf("caddy tailnet server: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("caddy tailnet server returned %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
 	return nil
+}
+
+// buildTailnetServer is the site's route with no host match, on a loopback
+// listener. tailscale serve terminates TLS and sends X-Forwarded-Proto
+// https; trusting loopback keeps that header for the upstream.
+func buildTailnetServer(cfg VhostConfig) map[string]interface{} {
+	route := buildRoute(cfg)
+	delete(route, "match")
+	route["@id"] = tailnetServerName(cfg.ID)
+	return map[string]interface{}{
+		"listen":          []string{cfg.TailnetListen},
+		"routes":          []map[string]interface{}{route},
+		"automatic_https": map[string]interface{}{"disable": true},
+		"trusted_proxies": map[string]interface{}{"source": "static", "ranges": []string{"127.0.0.1/32", "::1/128"}},
+	}
+}
+
+func (c *CaddyClient) deleteConfig(url string) {
+	resp, err := c.http.Do(mustRequest("DELETE", url, nil))
+	if err != nil {
+		return
+	}
+	resp.Body.Close()
 }
 
 // deleteRouteByID is a small helper to DELETE a specific @id route. It is
@@ -237,8 +295,10 @@ func (c *CaddyClient) DeleteVhost(id string) error {
 		return fmt.Errorf("caddy DELETE returned %d", resp.StatusCode)
 	}
 
-	// Best-effort delete for the optional https-redirect companion route.
+	// Best-effort delete for the optional https-redirect companion route
+	// and tailnet server.
 	_ = c.deleteRouteByID(id + "-https-redirect")
+	c.deleteConfig(fmt.Sprintf("%s/config/apps/http/servers/%s", c.adminURL, tailnetServerName(id)))
 	return nil
 }
 

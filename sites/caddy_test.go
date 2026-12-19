@@ -1,6 +1,10 @@
 package sites
 
-import "testing"
+import (
+	"testing"
+
+	dbq "github.com/danielgormly/devctl/db/queries"
+)
 
 func TestBuildRoute_IncludesHTMLAndHTMIndexes(t *testing.T) {
 	cfg := VhostConfig{
@@ -209,5 +213,57 @@ func TestBuildRoute_WSRoute(t *testing.T) {
 	assertCORSHeadersHandler(t, proxyHandle[0])
 	if proxyHandle[1]["handler"] != "reverse_proxy" {
 		t.Errorf("ws route missing reverse_proxy handler, got %v", proxyHandle[1]["handler"])
+	}
+}
+
+func TestBuildTailnetServer_LoopbackSiteRouteForAnyHost(t *testing.T) {
+	p, err := ParseUpstream("http://localhost:8200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := VhostConfig{
+		ID:            "vhost-lifeos-test",
+		Hosts:         []string{"lifeos.test"},
+		Proxy:         &Proxy{Upstream: p},
+		TailnetListen: "127.0.0.1:41234",
+	}
+	srv := buildTailnetServer(cfg)
+	if l := srv["listen"].([]string); len(l) != 1 || l[0] != "127.0.0.1:41234" {
+		t.Errorf("listen = %v", l)
+	}
+	routes := srv["routes"].([]map[string]interface{})
+	if len(routes) != 1 {
+		t.Fatalf("routes = %v", routes)
+	}
+	if _, ok := routes[0]["match"]; ok {
+		t.Error("the tailnet route must not match on host: requests carry the tailnet name")
+	}
+	if routes[0]["@id"] != "tailnet-lifeos-test" {
+		t.Errorf("@id = %v, want one that differs from the vhost route", routes[0]["@id"])
+	}
+	if _, ok := buildRoute(cfg)["match"]; !ok {
+		t.Error("buildTailnetServer changed the vhost route")
+	}
+	tp := srv["trusted_proxies"].(map[string]interface{})
+	if r := tp["ranges"].([]string); len(r) != 2 || r[0] != "127.0.0.1/32" {
+		t.Errorf("trusted_proxies = %v", tp)
+	}
+}
+
+func TestVhostFromSite_TailnetListen(t *testing.T) {
+	settings, err := SettingsWithTailnet(`{"app_dir":"web"}`, &Tailnet{Port: 443, LocalPort: 41234, URL: "https://a.ts.net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := AppDirFromSettings(settings); got != "web" {
+		t.Errorf("app_dir lost: %q", got)
+	}
+	v := VhostFromSite(dbq.Site{ID: "a-test", Domain: "a.test", Settings: settings, Aliases: "[]"}, "/srv")
+	if v.TailnetListen != "127.0.0.1:41234" {
+		t.Errorf("TailnetListen = %q", v.TailnetListen)
+	}
+	settings, _ = SettingsWithTailnet(settings, nil)
+	if v := VhostFromSite(dbq.Site{ID: "a-test", Settings: settings}, "/srv"); v.TailnetListen != "" {
+		t.Errorf("after removal TailnetListen = %q", v.TailnetListen)
 	}
 }

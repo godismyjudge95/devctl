@@ -62,7 +62,7 @@ func workerActionCmd(action, verb, description string) *Cmd {
 		Usage:       "<domain> <type|id>",
 		Args: []ArgDef{
 			{Name: "domain", Description: "Site domain, id, or path (. for the cwd)"},
-			{Name: "type|id", Description: "Worker type (queue, horizon, schedule, vite) or worker id"},
+			{Name: "type|id", Description: "Worker type (server, queue, horizon, schedule, vite) or worker id"},
 		},
 		Examples: []string{"devctl " + name + " myapp.test queue", "devctl " + name + " myapp.test 7 --json"},
 		Handler: func(c *Client, args []string, jsonMode bool) error {
@@ -85,7 +85,7 @@ func workerActionCmd(action, verb, description string) *Cmd {
 func init() {
 	Register(&Cmd{
 		Name:        "workers:list",
-		Description: "List site workers (queue, horizon, schedule, vite, custom) and their status",
+		Description: "List site workers (server, queue, horizon, schedule, vite, custom) and their status",
 		Usage:       "[domain]",
 		Args:        []ArgDef{{Name: "domain", Description: "Only this site (domain, id, or path)", Optional: true}},
 		Examples:    []string{"devctl workers:list", "devctl workers:list myapp.test --json"},
@@ -129,14 +129,15 @@ func init() {
 		Usage:       "<domain> <type> [--command=...]",
 		Args: []ArgDef{
 			{Name: "domain", Description: "Site domain, id, or path (. for the cwd)"},
-			{Name: "type", Description: "queue (artisan queue:work), horizon, schedule (artisan schedule:work), vite (npm run dev), or custom"},
+			{Name: "type", Description: "server (Laravel Go: go run . serve), queue (queue:work), horizon, schedule (schedule:work), vite (npm run dev), or custom. queue and schedule run php artisan in a PHP app and go run . in a Laravel Go app"},
 		},
-		Flags: []FlagDef{{Name: "command", Description: "Shell command for a custom worker; runs in the site root with the devctl bin dir on PATH"}},
+		Flags: []FlagDef{{Name: "command", Description: "Shell command of a custom worker, or a server worker's own command (air, for example). It runs in the site's app dir with the devctl bin dir and the user's login shell PATH"}},
 		Examples: []string{
 			"devctl workers:add myapp.test queue",
 			"devctl workers:add myapp.test vite",
 			`devctl workers:add myapp.test custom --command="php8.4 artisan reverb:start"`,
 			"devctl workers:add . schedule --json",
+			`devctl workers:add lifeos.test server --command="air"`,
 		},
 		Handler: func(c *Client, args []string, jsonMode bool) error {
 			fs := flag.NewFlagSet("workers:add", flag.ContinueOnError)

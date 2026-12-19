@@ -389,8 +389,11 @@ func run() error {
 	// (e.g. dns port/target-ip) to the definitions used by the supervisor.
 	log.Printf("startup: total init %s — listening on %s", time.Since(t0).Round(time.Millisecond), addr)
 	workerManager := workers.NewManager(database, supervisor, cfg.ServerRoot)
-	siteManager.SetBeforeDelete(workerManager.RemoveSite)
 	srv := api.NewServer(database, registry, manager, supervisor, poller, dumpsServer, caddyClient, siteManager, installRegistry, workerManager, uiFS, cfg.ServerRoot, cfg.SiteUser, cfg.SiteHome, addr, version)
+	siteManager.SetBeforeDelete(func(ctx context.Context, siteID string) {
+		workerManager.RemoveSite(ctx, siteID)
+		srv.RemoveTailnet(ctx, siteID)
+	})
 
 	// Auto-start remaining installed managed services (all except caddy, already started).
 	for _, def := range registry.All() {

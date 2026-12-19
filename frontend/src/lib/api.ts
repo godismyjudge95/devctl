@@ -37,8 +37,20 @@ export interface Site {
   node?: SiteNode
   /** null while project config is off or the site has no .devctl.yaml. */
   project_config?: SiteProjectConfig | null
-  /** Set for a proxy site, which has no root path and no PHP. */
+  /** Set for a proxy site. Caddy sends its requests upstream, not to PHP. A
+   *  proxy site made from a PHP site keeps its root path and workers. */
   proxy?: SiteProxy | null
+  /** Set while the site is served on the tailnet (devctl sites:tailnet). */
+  tailnet?: SiteTailnet | null
+}
+
+/** A site served with HTTPS on this machine's Tailscale name. */
+export interface SiteTailnet {
+  /** HTTPS port on the tailnet name. */
+  port: number
+  /** Loopback port of the site's Caddy server that tailscale serve uses. */
+  local_port: number
+  url: string
 }
 
 /** Where a proxy site sends its requests. */
@@ -51,7 +63,7 @@ export interface SiteProxy {
 
 /** Site fields a .devctl.yaml can set, by their API names. */
 export type ProjectConfigField =
-  'php_version' | 'node' | 'public_dir' | 'https' | 'cors' | 'spx_enabled' | 'aliases' | 'workers' | 'services'
+  'php_version' | 'node' | 'public_dir' | 'https' | 'cors' | 'spx_enabled' | 'aliases' | 'workers' | 'services' | 'proxy'
 
 /** What a site's .devctl.yaml (and .devctl.local.yaml) controls. */
 export interface SiteProjectConfig {
@@ -781,11 +793,12 @@ export async function getLogTail(id: string, bytes = 4096): Promise<string> {
 }
 
 // --- Workers ---
-export type WorkerType = 'queue' | 'horizon' | 'schedule' | 'vite' | 'custom'
+export type WorkerType = 'server' | 'queue' | 'horizon' | 'schedule' | 'vite' | 'custom'
 export const WORKER_TYPES: { type: WorkerType; label: string; runs: string }[] = [
-  { type: 'queue', label: 'Queue', runs: 'php artisan queue:work' },
+  { type: 'server', label: 'Server', runs: 'go run . serve (Laravel Go)' },
+  { type: 'queue', label: 'Queue', runs: 'php artisan queue:work, or go run . queue:work' },
   { type: 'horizon', label: 'Horizon', runs: 'php artisan horizon' },
-  { type: 'schedule', label: 'Scheduler', runs: 'php artisan schedule:work' },
+  { type: 'schedule', label: 'Scheduler', runs: 'php artisan schedule:work, or go run . schedule:work' },
   { type: 'vite', label: 'Vite', runs: 'npm run dev' },
   { type: 'custom', label: 'Custom', runs: 'any shell command' },
 ]

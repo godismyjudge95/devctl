@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/danielgormly/devctl/node"
+	"github.com/danielgormly/devctl/sites"
 	"github.com/danielgormly/devctl/workers"
 	"go.yaml.in/yaml/v3"
 )
@@ -39,12 +40,62 @@ type Config struct {
 	PHP       *string   `yaml:"php,omitempty"`
 	Node      *string   `yaml:"node,omitempty"`
 	PublicDir *string   `yaml:"public_dir,omitempty"`
+	AppDir    *string   `yaml:"app_dir,omitempty"`
 	HTTPS     *bool     `yaml:"https,omitempty"`
 	CORS      *bool     `yaml:"cors,omitempty"`
 	SPX       *bool     `yaml:"spx,omitempty"`
 	Aliases   *[]string `yaml:"aliases,omitempty"`
 	Workers   *[]Worker `yaml:"workers,omitempty"`
 	Services  *[]string `yaml:"services,omitempty"`
+	Proxy     *Proxy    `yaml:"proxy,omitempty"`
+}
+
+// Proxy makes the site a proxy site: Caddy sends its requests to Upstream
+// instead of PHP. In the file it is a URL or a mapping with upstream and
+// preserve_host.
+type Proxy struct {
+	Upstream     string `yaml:"upstream"`
+	PreserveHost bool   `yaml:"preserve_host,omitempty"`
+}
+
+func (p *Proxy) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		*p = Proxy{Upstream: n.Value}
+		return nil
+	case yaml.MappingNode:
+		type plain Proxy
+		var v plain
+		if err := n.Decode(&v); err != nil {
+			return err
+		}
+		for i := 0; i < len(n.Content); i += 2 {
+			if k := n.Content[i].Value; k != "upstream" && k != "preserve_host" {
+				return fmt.Errorf("line %d: unknown proxy key %q (use upstream, preserve_host)", n.Content[i].Line, k)
+			}
+		}
+		*p = Proxy(v)
+		return nil
+	}
+	return fmt.Errorf("line %d: proxy is a URL or a mapping with upstream and preserve_host", n.Line)
+}
+
+func (p Proxy) MarshalYAML() (any, error) {
+	if !p.PreserveHost {
+		return p.Upstream, nil
+	}
+	type plain Proxy
+	return plain(p), nil
+}
+
+// Site returns the proxy as devctl stores it, with its upstream in
+// canonical form.
+func (p Proxy) Site() (sites.Proxy, error) {
+	u, err := sites.ParseUpstream(p.Upstream)
+	if err != nil {
+		return sites.Proxy{}, err
+	}
+	return sites.Proxy{Upstream: u, PreserveHost: p.PreserveHost}, nil
 }
 
 // Worker is a worker the project wants. In the file it is a type name
@@ -90,7 +141,7 @@ func (w Worker) MarshalYAML() (any, error) {
 }
 
 // Keys are the top-level keys of the file, in the order Encode writes them.
-var Keys = []string{"php", "node", "public_dir", "https", "cors", "spx", "aliases", "workers", "services"}
+var Keys = []string{"php", "node", "public_dir", "app_dir", "https", "cors", "spx", "aliases", "workers", "services", "proxy"}
 
 // ServiceIDs are the services a project can require: every installable
 // service that is not always on (Caddy, DNS).
@@ -191,6 +242,9 @@ func (c Config) problem() *problem {
 	if c.PublicDir != nil && *c.PublicDir != "" && !filepath.IsLocal(*c.PublicDir) {
 		return at("public_dir", -1, "%q must be a path inside the project", *c.PublicDir)
 	}
+	if c.AppDir != nil && *c.AppDir != "" && !filepath.IsLocal(*c.AppDir) {
+		return at("app_dir", -1, "%q must be a path inside the project", *c.AppDir)
+	}
 	if c.Aliases != nil {
 		for i, a := range *c.Aliases {
 			if !hostname.MatchString(a) {
@@ -209,6 +263,11 @@ func (c Config) problem() *problem {
 			if !w.Type.Multiple() && slices.IndexFunc(*c.Workers, func(o Worker) bool { return o.Type == w.Type }) != i {
 				return at("workers", i, "only one %s worker is allowed", w.Type)
 			}
+		}
+	}
+	if c.Proxy != nil {
+		if _, err := c.Proxy.Site(); err != nil {
+			return at("proxy", -1, "%s", err)
 		}
 	}
 	if c.Services != nil {
@@ -237,6 +296,9 @@ func (c Config) Merge(over Config) Config {
 	if over.PublicDir != nil {
 		c.PublicDir = over.PublicDir
 	}
+	if over.AppDir != nil {
+		c.AppDir = over.AppDir
+	}
 	if over.HTTPS != nil {
 		c.HTTPS = over.HTTPS
 	}
@@ -255,6 +317,9 @@ func (c Config) Merge(over Config) Config {
 	if over.Services != nil {
 		c.Services = over.Services
 	}
+	if over.Proxy != nil {
+		c.Proxy = over.Proxy
+	}
 	return c
 }
 
@@ -269,12 +334,14 @@ func (c Config) Managed() []string {
 	add(c.PHP != nil, "php_version")
 	add(c.Node != nil, "node")
 	add(c.PublicDir != nil, "public_dir")
+	add(c.AppDir != nil, "app_dir")
 	add(c.HTTPS != nil, "https")
 	add(c.CORS != nil, "cors")
 	add(c.SPX != nil, "spx_enabled")
 	add(c.Aliases != nil, "aliases")
 	add(c.Workers != nil, "workers")
 	add(c.Services != nil, "services")
+	add(c.Proxy != nil, "proxy")
 	return out
 }
 
@@ -283,11 +350,16 @@ type Site struct {
 	PHP       string
 	Node      string // the version the site's Node files name; "" when none
 	PublicDir string
-	HTTPS     bool
-	CORS      bool
-	SPX       bool
-	Aliases   []string
-	Workers   []Worker
+	// AppDir is where the site's workers run, inside the project; "" is the
+	// project root.
+	AppDir  string
+	HTTPS   bool
+	CORS    bool
+	SPX     bool
+	Aliases []string
+	Workers []Worker
+	// Proxy is nil for a PHP site. Its upstream is in canonical form.
+	Proxy *Proxy
 }
 
 // Plan is what makes a site match its config.
@@ -297,6 +369,10 @@ type Plan struct {
 	SiteRow bool
 	SPX     bool
 	Node    bool
+	// Proxy is true when the site becomes a proxy site or its proxy changes.
+	Proxy bool
+	// AppDir is true when the dir the workers run in changes.
+	AppDir bool
 	// AddWorkers are wanted workers the site lacks. RemoveWorkers are indexes
 	// into the current workers that the config does not list.
 	AddWorkers    []Worker
@@ -320,6 +396,9 @@ func (c Config) Plan(cur Site) Plan {
 	if c.PublicDir != nil {
 		want.PublicDir = cleanDir(*c.PublicDir)
 	}
+	if c.AppDir != nil {
+		want.AppDir = cleanDir(*c.AppDir)
+	}
 	if c.HTTPS != nil {
 		want.HTTPS = *c.HTTPS
 	}
@@ -334,6 +413,11 @@ func (c Config) Plan(cur Site) Plan {
 	}
 	if c.Workers != nil {
 		want.Workers = *c.Workers
+	}
+	if c.Proxy != nil {
+		// Parse validated the upstream.
+		sp, _ := c.Proxy.Site()
+		want.Proxy = &Proxy{Upstream: sp.Upstream.String(), PreserveHost: sp.PreserveHost}
 	}
 
 	p := Plan{Want: want}
@@ -351,6 +435,10 @@ func (c Config) Plan(cur Site) Plan {
 	p.SPX = change(cur.SPX != want.SPX, "spx_enabled", cur.SPX, want.SPX)
 	p.SiteRow = row || p.SPX
 	p.Node = change(cur.Node != want.Node, "node", cur.Node, want.Node)
+	p.AppDir = change(cur.AppDir != want.AppDir, "app_dir", cur.AppDir, want.AppDir)
+	if want.Proxy != nil && (cur.Proxy == nil || *cur.Proxy != *want.Proxy) {
+		p.Proxy = change(true, "proxy", proxyLabel(cur.Proxy), proxyLabel(want.Proxy))
+	}
 
 	if c.Workers != nil {
 		unmatched := slices.Clone(want.Workers)
@@ -368,6 +456,17 @@ func (c Config) Plan(cur Site) Plan {
 		}
 	}
 	return p
+}
+
+func proxyLabel(p *Proxy) string {
+	switch {
+	case p == nil:
+		return "none"
+	case p.PreserveHost:
+		return p.Upstream + " (preserve host)"
+	default:
+		return p.Upstream
+	}
 }
 
 func cleanDir(d string) string {
@@ -404,6 +503,10 @@ func Encode(s Site) ([]byte, error) {
 	}
 	if len(s.Workers) > 0 {
 		cfg.Workers = &s.Workers
+	}
+	cfg.Proxy = s.Proxy
+	if s.AppDir != "" {
+		cfg.AppDir = &s.AppDir
 	}
 	var buf bytes.Buffer
 	buf.WriteString("# yaml-language-server: $schema=" + SchemaURL + "\n")

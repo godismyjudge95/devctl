@@ -48,6 +48,7 @@ func (s *Server) doctorChecks() []doctor.Check {
 		{ID: "php-fpm", Title: "PHP-FPM pools running", Run: s.checkPHPFPM},
 		{ID: "site-php", Title: "Sites use an installed PHP", Run: s.checkSitePHP},
 		{ID: "site-roots", Title: "Site directories exist", Run: s.checkSiteRoots},
+		{ID: "go-toolchain", Title: "Go for Laravel Go sites", Run: s.checkGoToolchain},
 		{ID: "shell-path", Title: "devctl bin directory on PATH", Run: s.checkShellPath},
 		{ID: "service-configs", Title: "Service config files parse", Run: s.checkServiceConfigs},
 		{ID: "devctl-update", Title: "devctl up to date", Run: s.checkSelfUpdate},

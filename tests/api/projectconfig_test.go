@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,11 @@ type configSite struct {
 	HTTPS         int                `json:"https"`
 	Aliases       string             `json:"aliases"`
 	PublicDir     string             `json:"public_dir"`
+	Framework     string             `json:"framework"`
 	ProjectConfig *projectConfigResp `json:"project_config"`
+	Proxy         *struct {
+		Upstream string `json:"upstream"`
+	} `json:"proxy"`
 }
 
 func (s configSite) aliasList() []string {
@@ -335,4 +340,43 @@ func TestProjectConfig_SettingMustBeABool(t *testing.T) {
 	if v := resolved["project_config_enabled"]; v != "false" {
 		t.Errorf("default project_config_enabled = %q, want false", v)
 	}
+}
+
+// TestProjectConfig_LaravelGoApp serves a Laravel Go app from its
+// .devctl.yaml: the site becomes a proxy, and the server worker runs in the
+// app dir on the proxy port.
+func TestProjectConfig_LaravelGoApp(t *testing.T) {
+	setProjectConfig(t, true)
+	port := startUpstream(t, "laravel-go")
+	dir := nodeSiteDir(t, nil)
+	// The daemon user runs the worker, which writes in web/.
+	if err := os.Mkdir(filepath.Join(dir, "web"), 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "web"), 0777); err != nil {
+		t.Fatal(err)
+	}
+	writeNodeFile(t, filepath.Join(dir, "web", "go.mod"), "module app\n\ngo 1.27\n\nrequire go.laravel.com v0.4.0\n")
+	writeNodeFile(t, filepath.Join(dir, ".devctl.yaml"), "app_dir: web\nproxy: http://127.0.0.1:"+strconv.Itoa(port)+"\nworkers:\n"+
+		"  - type: server\n    command: echo \"$PWD $SERVER_HOST:$SERVER_PORT\" > server.out; exec sleep 600\n")
+	const domain = "config-laravel-go.test"
+	id := createNodeSite(t, domain, dir)
+
+	site := pollConfigSite(t, id, "the site to become a proxy", func(s configSite) bool {
+		return s.Proxy != nil && s.Framework == "laravel-go"
+	})
+	if want := "http://127.0.0.1:" + strconv.Itoa(port); site.Proxy.Upstream != want {
+		t.Errorf("proxy upstream = %q, want %q", site.Proxy.Upstream, want)
+	}
+	for _, f := range []string{"app_dir", "proxy", "workers"} {
+		if !slices.Contains(site.ProjectConfig.Managed, f) {
+			t.Errorf("managed = %v, want %s", site.ProjectConfig.Managed, f)
+		}
+	}
+	out := filepath.Join(dir, "web", "server.out")
+	pollUntil(t, "the server worker to write server.out", configApplyTimeout, func() bool {
+		b, _ := os.ReadFile(out)
+		return strings.TrimSpace(string(b)) == filepath.Join(dir, "web")+" 127.0.0.1:"+strconv.Itoa(port)
+	})
+	fetchThroughCaddy(t, domain, "laravel-go")
 }

@@ -201,7 +201,11 @@ async function save() {
           </SettingRow>
           <template v-if="isProxy">
             <SettingRow label="Upstream URL" hint="For example http://localhost:5173 or 127.0.0.1:3000." for="sd-upstream">
-              <Input id="sd-upstream" v-model="form.upstream" placeholder="http://localhost:5173" class="font-mono" />
+              <Input id="sd-upstream" v-model="form.upstream" placeholder="http://localhost:5173" class="font-mono" :disabled="isManaged('proxy')" />
+              <ManagedByConfig v-if="isManaged('proxy')" field="proxy" :files="configFiles" />
+            </SettingRow>
+            <SettingRow v-if="site.root_path" label="Project directory" hint="Workers run here." for="sd-root">
+              <Input id="sd-root" :model-value="site.root_path" class="font-mono" disabled />
             </SettingRow>
             <SettingRow
               label="Preserve Host header"
@@ -209,7 +213,7 @@ async function save() {
               for="sd-preserve-host"
             >
               <div class="flex h-9 items-center">
-                <Checkbox id="sd-preserve-host" v-model:checked="form.preserve_host" />
+                <Checkbox id="sd-preserve-host" v-model:checked="form.preserve_host" :disabled="isManaged('proxy')" />
               </div>
             </SettingRow>
           </template>
@@ -295,7 +299,7 @@ async function save() {
 
       <SiteProjectConfig v-if="site.project_config" :config="site.project_config" />
 
-      <SiteWorkers v-if="!isProxy" :site-id="site.id" :managed-by="isManaged('workers') ? configFiles : undefined" />
+      <SiteWorkers v-if="site.root_path" :site-id="site.id" :managed-by="isManaged('workers') ? configFiles : undefined" />
 
       <Card v-if="!site.parent_site_id && site.is_git_repo">
         <CardHeader>

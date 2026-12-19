@@ -272,3 +272,85 @@ func TestProxySites_Validation(t *testing.T) {
 		t.Errorf("proxy on a PHP site: %d, want 400: %s", status, body)
 	}
 }
+
+// TestProxySites_PHPSiteBecomesProxyAndBack turns a PHP site into a proxy
+// site on the same domain, keeps its directory and workers, and turns it back.
+func TestProxySites_PHPSiteBecomesProxyAndBack(t *testing.T) {
+	const domain = "proxy-convert-go.test"
+	deleteSiteByDomain(t, domain)
+	dir := nodeSiteDir(t, nil)
+	body, status := httpPost(t, "/api/sites", map[string]any{"domain": domain, "root_path": dir, "php_version": "8.4"})
+	if status != http.StatusCreated {
+		t.Fatalf("create PHP site: %d %s", status, body)
+	}
+	site := decodeJSON[proxySite](t, body)
+	t.Cleanup(func() { httpDelete(t, "/api/sites/"+site.ID) })
+	w := addWorker(t, site.ID, "custom", "exec sleep 600")
+
+	if body, status := httpDelete(t, "/api/sites/"+site.ID+"/proxy"); status != http.StatusBadRequest {
+		t.Errorf("remove the proxy of a PHP site: %d, want 400: %s", status, body)
+	}
+
+	port := startUpstream(t, "converted")
+	upstream := "http://127.0.0.1:" + strconv.Itoa(port)
+	body, status = httpPut(t, "/api/sites/"+site.ID+"/proxy", map[string]any{"upstream": upstream})
+	if status != http.StatusOK {
+		t.Fatalf("PUT proxy: %d %s", status, body)
+	}
+	proxied := decodeJSON[proxySite](t, body)
+	if proxied.ID != site.ID || proxied.Proxy == nil || proxied.Proxy.Upstream != upstream {
+		t.Fatalf("after PUT proxy: %+v proxy %+v", proxied.Site, proxied.Proxy)
+	}
+	if proxied.RootPath != dir || proxied.PhpVersion != "8.4" {
+		t.Errorf("proxy site root_path=%q php_version=%q, want %s and 8.4 kept", proxied.RootPath, proxied.PhpVersion, dir)
+	}
+	fetchThroughCaddy(t, domain, "converted")
+	if got := getWorker(t, w.ID); got.Status != "running" {
+		t.Errorf("worker after the change to a proxy site: %s %q, want running", got.Status, got.Error)
+	}
+	if body, status := httpPost(t, "/api/workers", map[string]any{"site_id": site.ID, "type": "custom", "command": "exec sleep 600"}); status != http.StatusCreated {
+		t.Errorf("add a worker to a proxy site with a directory: %d %s", status, body)
+	} else {
+		nw := decodeJSON[workerResp](t, body)
+		t.Cleanup(func() { httpDelete(t, "/api/workers/"+strconv.FormatInt(nw.ID, 10)) })
+	}
+
+	t.Log("the settings form of a proxy site sends no root_path; the site keeps it")
+	body, status = httpPut(t, "/api/sites/"+site.ID, map[string]any{
+		"domain": domain, "https": 1, "cors": 0, "aliases": []string{}, "proxy": map[string]any{"upstream": upstream},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("settings form save: %d %s", status, body)
+	}
+	if kept := decodeJSON[proxySite](t, body); kept.RootPath != dir || kept.PhpVersion != "8.4" {
+		t.Errorf("after a form save: root_path=%q php_version=%q", kept.RootPath, kept.PhpVersion)
+	}
+	if body, status := httpPut(t, "/api/sites/"+site.ID, map[string]any{"domain": domain, "root_path": "/tmp"}); status != http.StatusBadRequest {
+		t.Errorf("change the root_path of a proxy site: %d, want 400: %s", status, body)
+	}
+
+	body, status = httpDelete(t, "/api/sites/"+site.ID+"/proxy")
+	if status != http.StatusOK {
+		t.Fatalf("DELETE proxy: %d %s", status, body)
+	}
+	back := decodeJSON[proxySite](t, body)
+	if back.Proxy != nil || back.RootPath != dir || back.PhpVersion != "8.4" {
+		t.Errorf("after DELETE proxy: proxy %+v root_path %q php %q, want a PHP site in %s", back.Proxy, back.RootPath, back.PhpVersion, dir)
+	}
+	if !caddyRouteExists(t, "vhost-"+site.ID) {
+		t.Error("no Caddy route after the change back to a PHP site")
+	}
+	if got := getWorker(t, w.ID); got.Status != "running" {
+		t.Errorf("worker after the change back: %s", got.Status)
+	}
+
+	pure, status := httpPost(t, "/api/sites", map[string]any{"domain": "proxy-pure-go.test", "proxy": map[string]any{"upstream": upstream}})
+	if status != http.StatusCreated {
+		t.Fatalf("create proxy site: %d %s", status, pure)
+	}
+	ps := decodeJSON[proxySite](t, pure)
+	t.Cleanup(func() { httpDelete(t, "/api/sites/"+ps.ID) })
+	if body, status := httpDelete(t, "/api/sites/"+ps.ID+"/proxy"); status != http.StatusBadRequest {
+		t.Errorf("remove the proxy of a site with no directory: %d, want 400: %s", status, body)
+	}
+}

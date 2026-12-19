@@ -6,14 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 
 	dbq "github.com/danielgormly/devctl/db/queries"
+	"github.com/danielgormly/devctl/internal/loginpath"
 	"github.com/danielgormly/devctl/paths"
 	"github.com/danielgormly/devctl/services"
+	"github.com/danielgormly/devctl/sites"
 )
 
 // Status is the live state of a worker.
@@ -44,6 +48,12 @@ type Worker struct {
 
 	root       string
 	phpVersion string
+	settings   string
+}
+
+// dir is where the worker runs: the site's app dir inside its project.
+func (w Worker) dir() string {
+	return filepath.Join(w.root, sites.AppDirFromSettings(w.settings))
 }
 
 // State is a worker and what it is doing now.
@@ -93,7 +103,7 @@ func (m *Manager) all(ctx context.Context) ([]Worker, error) {
 		out = append(out, Worker{
 			ID: r.ID, SiteID: r.SiteID, Domain: r.Domain, Type: Type(r.Type),
 			Command: r.Command, Enabled: r.Enabled != 0,
-			root: r.RootPath, phpVersion: r.PhpVersion,
+			root: r.RootPath, phpVersion: r.PhpVersion, settings: r.Settings,
 		})
 	}
 	return out, nil
@@ -135,7 +145,7 @@ func (m *Manager) state(w Worker) State {
 		Status:      status(w.Enabled, errMsg, m.sup.IsRunning(id)),
 		Error:       errMsg,
 		LogID:       logID(w),
-		CommandLine: display(w.Type, w.phpVersion, w.Command),
+		CommandLine: display(w.Type, w.dir(), w.phpVersion, w.Command),
 	}
 	if w.Enabled {
 		st.Crashes = m.sup.Failures(id)
@@ -320,9 +330,14 @@ func (m *Manager) halt(id int64) {
 }
 
 func (m *Manager) definitionFor(w Worker) (services.Definition, error) {
-	args, err := argv(m.serverRoot, w.root, w.phpVersion, w.Type, w.Command)
+	dir := w.dir()
+	args, err := argv(m.serverRoot, dir, w.phpVersion, w.Type, w.Command)
 	if err != nil {
 		return services.Definition{}, err
+	}
+	env := []string{"PATH=" + workerPATH(m.serverRoot)}
+	if w.Type == "server" {
+		env = append(env, serverEnv(sites.ProxyFromSettings(w.settings))...)
 	}
 	return services.Definition{
 		ID:               supervisorID(w.ID),
@@ -330,12 +345,38 @@ func (m *Manager) definitionFor(w Worker) (services.Definition, error) {
 		Managed:          true,
 		ManagedCmd:       args[0],
 		ManagedExtraArgs: args[1:],
-		ManagedDir:       w.root,
-		// php8.4, composer, node, and npm resolve for custom commands.
-		ManagedExtraEnv: []string{"PATH=" + paths.BinDir(m.serverRoot) + string(os.PathListSeparator) + os.Getenv("PATH")},
-		Log:             paths.LogPath(m.serverRoot, logID(w)),
-		ProcessGroup:    true,
+		ManagedDir:       dir,
+		ManagedExtraEnv:  env,
+		Log:              paths.LogPath(m.serverRoot, logID(w)),
+		ProcessGroup:     true,
 	}, nil
+}
+
+// serverEnv makes the app server listen where the site's proxy sends its
+// requests. It is empty when the site is not a proxy to a port on this
+// machine.
+func serverEnv(p *sites.Proxy) []string {
+	if p == nil {
+		return nil
+	}
+	host, port, err := net.SplitHostPort(p.Upstream.Dial())
+	if err != nil {
+		return nil
+	}
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return nil
+	}
+	return []string{"SERVER_HOST=" + host, "SERVER_PORT=" + port}
+}
+
+// workerPATH puts devctl's bin dir first, so php8.4, composer, node, and npm
+// resolve to the site's versions. The user's login shell PATH comes next, so
+// commands find go, cargo, and Homebrew tools as they do in a terminal.
+func workerPATH(serverRoot string) string {
+	return loginpath.Join(paths.BinDir(serverRoot), loginpath.Get(), os.Getenv("PATH"))
 }
 
 func removeLogs(path string) {

@@ -152,20 +152,90 @@ func ProxyFromSettings(settingsJSON string) *Proxy {
 // SettingsWithProxy returns settingsJSON with its "proxy" key set to p, or
 // removed when p is nil. Other keys (worktree defaults) are kept.
 func SettingsWithProxy(settingsJSON string, p *Proxy) (string, error) {
+	if p == nil {
+		return settingsWith(settingsJSON, "proxy", nil)
+	}
+	return settingsWith(settingsJSON, "proxy", p)
+}
+
+// AppDirFromSettings returns the app dir stored in a site's settings JSON:
+// the directory inside the project where its workers run. "" is the project
+// root.
+func AppDirFromSettings(settingsJSON string) string {
+	var s struct {
+		AppDir string `json:"app_dir"`
+	}
+	_ = json.Unmarshal([]byte(settingsJSON), &s)
+	return s.AppDir
+}
+
+// SettingsWithAppDir returns settingsJSON with its "app_dir" key set to dir,
+// or removed when dir is "".
+func SettingsWithAppDir(settingsJSON, dir string) (string, error) {
+	if dir == "" {
+		return settingsWith(settingsJSON, "app_dir", nil)
+	}
+	return settingsWith(settingsJSON, "app_dir", dir)
+}
+
+// Tailnet is a site published on this machine's tailnet name.
+type Tailnet struct {
+	// Port is the HTTPS port on the tailnet name.
+	Port int `json:"port"`
+	// LocalPort is the loopback port of the site's Caddy server, which
+	// tailscale serve sends requests to.
+	LocalPort int `json:"local_port"`
+	// URL is the address on the tailnet.
+	URL string `json:"url"`
+}
+
+// TailnetFromSettings returns the tailnet publication in a site's settings
+// JSON, or nil.
+func TailnetFromSettings(settingsJSON string) *Tailnet {
+	var s struct {
+		Tailnet *Tailnet `json:"tailnet"`
+	}
+	if json.Unmarshal([]byte(settingsJSON), &s) != nil {
+		return nil
+	}
+	return s.Tailnet
+}
+
+// SettingsWithTailnet returns settingsJSON with its "tailnet" key set to t,
+// or removed when t is nil.
+func SettingsWithTailnet(settingsJSON string, t *Tailnet) (string, error) {
+	if t == nil {
+		return settingsWith(settingsJSON, "tailnet", nil)
+	}
+	return settingsWith(settingsJSON, "tailnet", t)
+}
+
+// tailnetListen is the loopback address of the site's tailnet server, or "".
+func tailnetListen(settingsJSON string) string {
+	t := TailnetFromSettings(settingsJSON)
+	if t == nil {
+		return ""
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(t.LocalPort))
+}
+
+// settingsWith returns settingsJSON with key set to v, or removed when v is
+// nil. Other keys are kept.
+func settingsWith(settingsJSON, key string, v any) (string, error) {
 	m := map[string]json.RawMessage{}
 	if settingsJSON != "" {
 		if err := json.Unmarshal([]byte(settingsJSON), &m); err != nil {
 			return "", fmt.Errorf("site settings: %w", err)
 		}
 	}
-	if p == nil {
-		delete(m, "proxy")
+	if v == nil {
+		delete(m, key)
 	} else {
-		raw, err := json.Marshal(p)
+		raw, err := json.Marshal(v)
 		if err != nil {
 			return "", err
 		}
-		m["proxy"] = raw
+		m[key] = raw
 	}
 	out, err := json.Marshal(m)
 	return string(out), err
@@ -176,15 +246,16 @@ func VhostFromSite(site dbq.Site, serverRoot string) VhostConfig {
 	var aliases []string
 	_ = json.Unmarshal([]byte(site.Aliases), &aliases)
 	return VhostConfig{
-		ID:         "vhost-" + site.ID,
-		Hosts:      append([]string{site.Domain}, aliases...),
-		RootPath:   site.RootPath,
-		PublicDir:  site.PublicDir,
-		PHPVersion: site.PhpVersion,
-		HTTPS:      site.Https == 1,
-		Proxy:      ProxyFromSettings(site.Settings),
-		ServerRoot: serverRoot,
-		EnableCORS: site.Cors == 1,
+		ID:            "vhost-" + site.ID,
+		Hosts:         append([]string{site.Domain}, aliases...),
+		RootPath:      site.RootPath,
+		PublicDir:     site.PublicDir,
+		PHPVersion:    site.PhpVersion,
+		HTTPS:         site.Https == 1,
+		Proxy:         ProxyFromSettings(site.Settings),
+		ServerRoot:    serverRoot,
+		EnableCORS:    site.Cors == 1,
+		TailnetListen: tailnetListen(site.Settings),
 	}
 }
 

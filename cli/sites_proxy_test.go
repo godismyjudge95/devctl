@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -21,17 +20,19 @@ type proxyCall struct {
 	body  map[string]any
 }
 
-// proxyAPI fakes the daemon with a PHP site shop.test and a proxy site
-// vite.test, and records every write request.
+// proxyAPI fakes the daemon with a PHP site shop.test, a proxy site
+// vite.test, and a proxy site app.test made from a PHP site (it has a root
+// path), and records every write request.
 func proxyAPI(t *testing.T) (*Client, *[]proxyCall) {
 	t.Helper()
 	var calls []proxyCall
 	const vite = `{"id":"vite-test","domain":"vite.test","https":1,"cors":0,"aliases":"[\"hmr.vite.test\"]","proxy":{"upstream":"http://localhost:5173","preserve_host":false}}`
+	const app = `{"id":"app-test","domain":"app.test","root_path":"/srv/app","php_version":"8.4","https":1,"proxy":{"upstream":"http://localhost:8200","preserve_host":false}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		route := r.Method + " " + r.URL.Path
 		if route == "GET /api/sites" {
-			w.Write([]byte(`[{"id":"shop-test","domain":"shop.test","root_path":"/srv/shop","php_version":"8.4"},` + vite + `]`))
+			w.Write([]byte(`[{"id":"shop-test","domain":"shop.test","root_path":"/srv/shop","php_version":"8.4"},` + vite + `,` + app + `]`))
 			return
 		}
 		var body map[string]any
@@ -43,9 +44,11 @@ func proxyAPI(t *testing.T) (*Client, *[]proxyCall) {
 		case "POST /api/sites":
 			w.WriteHeader(http.StatusCreated)
 			w.Write([]byte(`{"id":"api-test","domain":"api.test","https":1,"proxy":{"upstream":"http://127.0.0.1:3000","preserve_host":true}}`))
-		case "PUT /api/sites/vite-test":
+		case "PUT /api/sites/vite-test/proxy":
 			w.Write([]byte(vite))
-		case "DELETE /api/sites/vite-test":
+		case "PUT /api/sites/shop-test/proxy":
+			w.Write([]byte(`{"id":"shop-test","domain":"shop.test","root_path":"/srv/shop","proxy":{"upstream":"http://127.0.0.1:3000","preserve_host":false}}`))
+		case "DELETE /api/sites/vite-test", "DELETE /api/sites/app-test/proxy":
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
@@ -70,30 +73,30 @@ func TestSitesProxy_CreatesNewSite(t *testing.T) {
 	}
 }
 
-func TestSitesProxy_UpdatesExistingProxyKeepingAliases(t *testing.T) {
+// Only the proxy changes; the daemon keeps the aliases and TLS of the site.
+func TestSitesProxy_UpdatesExistingProxy(t *testing.T) {
 	c, calls := proxyAPI(t)
 	if err := Find("sites:proxy").Handler(c, []string{"vite.test", "http://localhost:5174"}, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 1 || (*calls)[0].route != "PUT /api/sites/vite-test" {
-		t.Fatalf("calls = %+v, want one update", *calls)
+	if len(*calls) != 1 || (*calls)[0].route != "PUT /api/sites/vite-test/proxy" {
+		t.Fatalf("calls = %+v, want one proxy update", *calls)
 	}
-	body := (*calls)[0].body
-	proxy, _ := body["proxy"].(map[string]any)
-	aliases, _ := body["aliases"].([]any)
-	if proxy["upstream"] != "http://localhost:5174" || len(aliases) != 1 || body["https"] != float64(1) {
+	if body := (*calls)[0].body; body["upstream"] != "http://localhost:5174" || body["preserve_host"] != false {
 		t.Errorf("update body = %v", body)
 	}
 }
 
-func TestSitesProxy_RefusesPHPSite(t *testing.T) {
+func TestSitesProxy_ConvertsPHPSite(t *testing.T) {
 	c, calls := proxyAPI(t)
-	err := Find("sites:proxy").Handler(c, []string{"shop.test", "127.0.0.1:3000"}, true)
-	if err == nil || !strings.Contains(err.Error(), "PHP site") {
-		t.Fatalf("err = %v, want a PHP site error", err)
+	if err := Find("sites:proxy").Handler(c, []string{"shop.test", "127.0.0.1:3000"}, true); err != nil {
+		t.Fatal(err)
 	}
-	if len(*calls) != 0 {
-		t.Fatalf("calls = %+v, want none", *calls)
+	if len(*calls) != 1 || (*calls)[0].route != "PUT /api/sites/shop-test/proxy" {
+		t.Fatalf("calls = %+v, want the PHP site's proxy set", *calls)
+	}
+	if body := (*calls)[0].body; body["upstream"] != "127.0.0.1:3000" {
+		t.Errorf("body = %v", body)
 	}
 }
 
@@ -116,5 +119,15 @@ func TestSitesProxyRm_DeletesOnlyProxySites(t *testing.T) {
 	}
 	if len(*calls) != 1 || (*calls)[0].route != "DELETE /api/sites/vite-test" {
 		t.Fatalf("calls = %+v, want one delete", *calls)
+	}
+}
+
+func TestSitesProxyRm_SiteWithDirectoryBecomesPHP(t *testing.T) {
+	c, calls := proxyAPI(t)
+	if err := Find("sites:proxy:rm").Handler(c, []string{"app.test"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 1 || (*calls)[0].route != "DELETE /api/sites/app-test/proxy" {
+		t.Fatalf("calls = %+v, want the proxy removed, not the site", *calls)
 	}
 }

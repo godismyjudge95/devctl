@@ -393,6 +393,9 @@ func TestSchema_AgreesWithParseOnInvalidFiles(t *testing.T) {
 		"workers:\n  - type: custom\n    cmd: x\n",
 		"services: [mongodb]\n",
 		"services: [redis, redis]\n",
+		"proxy: [a]\n",
+		"proxy:\n  upstream: http://a:1\n  host: x\n",
+		"proxy:\n  preserve_host: true\n",
 	} {
 		if err := rs.Validate(yamlToJSON(t, []byte(in))); err == nil {
 			t.Errorf("schema accepts %q", in)
@@ -473,4 +476,138 @@ func sameSet(a, b []string) bool {
 	sort.Strings(a)
 	sort.Strings(b)
 	return slices.Equal(a, b)
+}
+
+func TestParse_ProxyURLOrMapping(t *testing.T) {
+	cfg, err := Parse(FileName, []byte("proxy: http://localhost:8200\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *cfg.Proxy != (Proxy{Upstream: "http://localhost:8200"}) {
+		t.Errorf("proxy = %+v", *cfg.Proxy)
+	}
+	cfg, err = Parse(FileName, []byte("proxy:\n  upstream: 127.0.0.1:3000\n  preserve_host: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *cfg.Proxy != (Proxy{Upstream: "127.0.0.1:3000", PreserveHost: true}) {
+		t.Errorf("proxy = %+v", *cfg.Proxy)
+	}
+	if !slices.Contains(cfg.Managed(), "proxy") {
+		t.Errorf("managed = %v, want proxy", cfg.Managed())
+	}
+}
+
+func TestParse_ProxyErrors(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"proxy: ftp://x:1\n", `line 1: proxy: upstream "ftp://x:1" must start with http:// or https://`},
+		{"proxy: http://localhost:8200/app\n", `line 1: proxy: upstream "http://localhost:8200/app" must not have a path`},
+		{"proxy:\n  upstream: http://a:1\n  host: x\n", `line 3: unknown proxy key "host"`},
+		{"proxy: [a]\n", `line 1: proxy is a URL or a mapping`},
+	}
+	for _, c := range cases {
+		_, err := Parse(FileName, []byte(c.in))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Parse(%q) = %v, want an error containing %q", c.in, err, c.want)
+		}
+	}
+}
+
+func TestPlan_Proxy(t *testing.T) {
+	p := plan(t, "proxy: localhost:8200\n", site())
+	if !p.Proxy || p.SiteRow || p.Want.Proxy == nil || p.Want.Proxy.Upstream != "http://localhost:8200" {
+		t.Errorf("PHP site plan = %+v, want the site to become a proxy to http://localhost:8200", p)
+	}
+	if !slices.Equal(p.Changes, []string{"proxy: none -> http://localhost:8200"}) {
+		t.Errorf("changes = %v", p.Changes)
+	}
+
+	proxied := site()
+	proxied.Proxy = &Proxy{Upstream: "http://localhost:8200"}
+	if p := plan(t, "proxy: localhost:8200\n", proxied); !p.Empty() {
+		t.Errorf("same upstream in another form changed %v", p.Changes)
+	}
+	if p := plan(t, "proxy:\n  upstream: http://localhost:8200\n  preserve_host: true\n", proxied); !p.Proxy {
+		t.Errorf("preserve_host change not planned: %+v", p)
+	}
+	if p := plan(t, "php: \"8.4\"\n", proxied); p.Proxy || p.Want.Proxy == nil {
+		t.Errorf("no proxy key changed the proxy: %+v", p)
+	}
+}
+
+func TestEncode_WritesTheProxy(t *testing.T) {
+	for _, px := range []Proxy{{Upstream: "http://localhost:8200"}, {Upstream: "https://127.0.0.1:8443", PreserveHost: true}} {
+		s := site()
+		s.Proxy = &px
+		data, err := Encode(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Parse(FileName, data)
+		if err != nil {
+			t.Fatalf("Parse(Encode()) = %v\n%s", err, data)
+		}
+		if p := cfg.Plan(s); !p.Empty() {
+			t.Errorf("plan after round trip = %v\n%s", p.Changes, data)
+		}
+		if err := resolvedSchema(t).Validate(yamlToJSON(t, data)); err != nil {
+			t.Errorf("schema: %v\n%s", err, data)
+		}
+	}
+}
+
+func TestParse_LaravelGoApp(t *testing.T) {
+	in := "app_dir: web/\nproxy: http://localhost:8200\nworkers:\n  - server\n  - queue\n  - schedule\n  - type: server\n    command: air\n"
+	if _, err := Parse(FileName, []byte(in)); err == nil || !strings.Contains(err.Error(), "only one server worker") {
+		t.Errorf("two server workers: err = %v", err)
+	}
+	in = "app_dir: web/\nproxy: http://localhost:8200\nworkers:\n  - type: server\n    command: air\n  - queue\n  - schedule\n"
+	cfg, err := Parse(FileName, []byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Worker{{Type: "server", Command: "air"}, {Type: "queue"}, {Type: "schedule"}}
+	if !slices.Equal(*cfg.Workers, want) {
+		t.Errorf("workers = %v, want %v", *cfg.Workers, want)
+	}
+	p := cfg.Plan(Site{PHP: "8.4"})
+	if !p.AppDir || p.Want.AppDir != "web" || p.SiteRow {
+		t.Errorf("plan = %+v, want only the app dir web, not the site row", p)
+	}
+	if p := cfg.Plan(p.Want); !p.Empty() {
+		t.Errorf("plan of the wanted site = %v", p.Changes)
+	}
+	if !slices.Contains(cfg.Managed(), "app_dir") {
+		t.Errorf("managed = %v", cfg.Managed())
+	}
+	if err := resolvedSchema(t).Validate(yamlToJSON(t, []byte(in))); err != nil {
+		t.Errorf("schema: %v", err)
+	}
+}
+
+func TestParse_AppDirMustBeInsideTheProject(t *testing.T) {
+	for _, in := range []string{"app_dir: ../web\n", "app_dir: /srv/app\n"} {
+		if _, err := Parse(FileName, []byte(in)); err == nil || !strings.Contains(err.Error(), "app_dir:") {
+			t.Errorf("Parse(%q) = %v, want an app_dir error", in, err)
+		}
+		if err := resolvedSchema(t).Validate(yamlToJSON(t, []byte(in))); err == nil {
+			t.Errorf("schema accepts %q", in)
+		}
+	}
+}
+
+func TestEncode_WritesTheAppDir(t *testing.T) {
+	s := site()
+	s.AppDir = "web"
+	data, err := Encode(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Parse(FileName, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AppDir == nil || *cfg.AppDir != "web" || !cfg.Plan(s).Empty() {
+		t.Errorf("encoded %s", data)
+	}
 }

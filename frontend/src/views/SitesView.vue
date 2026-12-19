@@ -161,6 +161,7 @@ function configProblem(site: Site): string {
 function frameworkLabel(fw: string): string {
   switch (fw) {
     case 'laravel':   return 'Laravel'
+    case 'laravel-go': return 'Laravel Go'
     case 'statamic':  return 'Statamic'
     case 'wordpress': return 'WordPress'
     default:          return ''
@@ -286,6 +287,14 @@ function frameworkLabel(fw: string): string {
                       </MetaChip>
                     </div>
                     <SiteShareStatus v-if="store.shares[site.id]" :share="store.shares[site.id]!" />
+                    <a
+                      v-if="site.tailnet"
+                      data-testid="site-tailnet"
+                      :href="site.tailnet.url"
+                      target="_blank"
+                      class="truncate font-mono text-xs text-muted-foreground hover:text-foreground"
+                      title="Served on the tailnet (devctl sites:tailnet)"
+                    >{{ site.tailnet.url }}</a>
                   </div>
                 </div>
               </TableCell>

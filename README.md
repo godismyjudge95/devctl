@@ -28,6 +28,7 @@ devctl manages Caddy (TLS proxy), a built-in DNS server, PHP-FPM processes, and 
 - [Sites](#sites)
 - [Git Worktrees](#git-worktrees)
 - [Sharing a Site](#sharing-a-site)
+- [Tailnet access](#tailnet-access)
 - [Workers](#workers)
 - [Project config (.devctl.yaml)](#project-config-devctlyaml)
 - [PHP Dumps](#php-dumps)
@@ -521,7 +522,7 @@ devctl sites:new blog --template=wordpress --admin-user=daniel --json
 
 ### Proxy sites
 
-A proxy site is a `.test` domain that sends every request to a dev server on a local port or URL. Caddy gives it HTTPS like any other site. WebSocket upgrades pass through, so Vite HMR works. A proxy site has no root directory and no PHP.
+A proxy site is a `.test` domain that sends every request to a dev server on a local port or URL. Caddy gives it HTTPS like any other site. WebSocket upgrades pass through, so Vite HMR works. A new proxy site has no root directory and no PHP.
 
 Create one with **Add proxy** on the Sites page, or with the CLI:
 
@@ -533,10 +534,17 @@ devctl sites:proxy:rm vite.test
 
 Run `sites:proxy` again with a new URL to change the upstream, or change it in site settings.
 
+**A PHP site becomes a proxy site.** Run `sites:proxy` with the domain of an existing PHP site (for example a site that devctl found in the sites directory) to send its requests to an app server instead of PHP-FPM. The site keeps its domain, aliases, TLS, project directory, and workers. `sites:proxy:rm` on such a site makes it a PHP site again; on a proxy site with no directory it deletes the site. A `proxy` key in [`.devctl.yaml`](#project-config-devctlyaml) does the same as `sites:proxy`.
+
+```sh
+devctl sites:proxy myapp.test http://localhost:8200   # the PHP site myapp.test now proxies to port 8200
+devctl sites:proxy:rm myapp.test                      # PHP again
+```
+
 - **Upstream.** `host:port` (plain http), `http://host:port`, or `https://host:port`. No path. Caddy does not verify the certificate of an https upstream on `localhost` or a loopback IP, because dev servers use self-signed certificates. It verifies all other https upstreams.
 - **Host header.** By default the upstream gets its own `host:port` in `Host` (for example `localhost:5173`). Dev servers that check `Host`, such as Vite (`server.allowedHosts`), accept this with their default config. `X-Forwarded-Host` has the `.test` name and `X-Forwarded-Proto` is `https`. Turn on **Preserve Host header** (`--preserve-host`) when the app must see the `.test` name in `Host`. Vite then needs `server.allowedHosts: ['vite.test']`.
 - **Sharing.** `devctl sites:share` works for proxy sites.
-- **Not available.** Workers, worktrees, `.devctl.yaml`, Node pinning, and SPX need a project directory. Proxy sites do not have them.
+- **Not available.** Workers, worktrees, `.devctl.yaml`, and Node pinning need a project directory. A proxy site made from a PHP site has one; a new proxy site does not. SPX needs PHP.
 
 ---
 
@@ -628,19 +636,43 @@ if (str_ends_with($_SERVER['HTTP_X_FORWARDED_HOST'] ?? '', '.trycloudflare.com')
     define('WP_SITEURL', WP_HOME);
 }
 ```
+
+---
+
+## Tailnet access
+
+A phone or another computer on your [Tailscale](https://tailscale.com) tailnet cannot resolve `*.test` names. `devctl sites:tailnet` serves a site on this machine's tailnet name with a valid HTTPS certificate:
+
+```sh
+devctl sites:tailnet myapp.test              # https://<machine>.<tailnet>.ts.net
+devctl sites:tailnet api.test --port=8443    # https://<machine>.<tailnet>.ts.net:8443
+devctl sites:tailnet:rm myapp.test
+```
+
+devctl adds a Caddy server for the site on a loopback port (`127.0.0.1` only), and runs `tailscale serve --bg --https=<port>` to that port. Tailscale issues the certificate and listens on the tailnet interface only, so the site and its app server are not on the LAN. Each site needs its own port. tailscaled keeps the setting across restarts; devctl adds the Caddy server again at startup. The site list shows the tailnet URL.
+
+- **Requirements.** The `tailscale` CLI on your login shell `PATH` (or the Tailscale app for macOS), this machine signed in, MagicDNS on, and **HTTPS Certificates** on in the DNS page of the [admin console](https://login.tailscale.com/admin/dns). On Linux, let your user change the serve config once: `sudo tailscale set --operator=$USER`.
+- **Headers.** The app gets the tailnet name in `Host` (PHP sites) or `X-Forwarded-Host` (proxy sites), and `X-Forwarded-Proto: https`. Trust the local proxy in the app so it makes links with the tailnet name (see [Sharing a Site](#sharing-a-site) for Laravel).
+- **Removal.** Deleting the site also runs `tailscale serve --https=<port> off`.
+
+---
+
 ## Workers
 
 devctl keeps background processes running for each site, like `php artisan queue:work` or `npm run dev` in a terminal you never close. Add them in **Site settings → Workers** or with `devctl workers:add`. The site list shows each worker as a chip with its status and start, stop, and restart buttons.
 
 | Type | Runs | With |
 |---|---|---|
-| `queue` | `artisan queue:work` | the site's PHP version (`{serverRoot}/bin/php8.x`) |
-| `horizon` | `artisan horizon` | the site's PHP version |
-| `schedule` | `artisan schedule:work` | the site's PHP version |
+| `server` | `go run . serve` (Laravel Go only) | `SERVER_HOST` and `SERVER_PORT` from the site's proxy upstream |
+| `queue` | `artisan queue:work`, or `go run . queue:work` | the site's PHP version (`{serverRoot}/bin/php8.x`), or Go |
+| `horizon` | `artisan horizon` (PHP only) | the site's PHP version |
+| `schedule` | `artisan schedule:work`, or `go run . schedule:work` | the site's PHP version, or Go |
 | `vite` | `npm run dev` | the site's Node version (see [Node.js for each site](#nodejs-for-each-site)) |
-| `custom` | any shell command (`/bin/sh -c`) | `{serverRoot}/bin` first on `PATH`, so `php8.4`, `composer`, `node`, and `npm` work |
+| `custom` | any shell command (`/bin/sh -c`) | the `PATH` below |
 
-A site has at most one worker of each built-in type and any number of custom workers. Every worker runs in the site directory as the site user, under the same supervisor as the managed services:
+`queue`, `schedule`, and `server` look at the app in the worker directory: an `artisan` file is a PHP Laravel app, and a `go.mod` that requires `go.laravel.com` is a [Laravel Go](#laravel-go-apps) app. A `server` worker can replace `go run . serve` with its own command (`--command="air"`) and still gets `SERVER_HOST` and `SERVER_PORT`.
+
+A site has at most one worker of each built-in type and any number of custom workers. Every worker runs as the site user in the site directory, or in its [`app_dir`](#project-config-devctlyaml), under the same supervisor as the managed services:
 
 - **Crash restarts.** A worker that exits is restarted. Repeated crashes soon after start wait longer each time (4 s, 8 s, 16 s, up to 1 min). A run that lasts 30 s resets the count.
 - **Crash alerts.** After 3 crashes in a row the worker shows "crashed N times" and the dashboard sends a browser notification.
@@ -648,6 +680,7 @@ A site has at most one worker of each built-in type and any number of custom wor
 - **Logs.** Each worker writes `{serverRoot}/logs/<domain>-<type>-<id>.log`, which the **Logs** page lists. Site settings shows the last lines; `devctl workers:logs` prints or follows them.
 - **Process groups.** Stop and restart signal the whole process tree, so `npm` does not leave a Vite server holding its port.
 - **Site removal.** Deleting a site (or its directory) stops and removes its workers.
+- **PATH.** `{serverRoot}/bin` comes first, so `php8.4`, `composer`, `node`, and `npm` run the site's versions. Then comes the `PATH` of your interactive login shell (`$SHELL -i -l`, read again after a minute), so `go`, `cargo`, and Homebrew tools work as they do in a terminal. Then the daemon's own `PATH`.
 
 Restart a worker after you change `.env`, the site PHP version, or the Node version. A queue worker loads your code once.
 
@@ -685,6 +718,21 @@ export default defineConfig({
 
 `laravel-vite-plugin` then writes `https://vite.myapp.test:443` to `public/hot`. The page loads its scripts from that URL and opens the HMR WebSocket to `wss://vite.myapp.test`. Caddy sends both to port 5173. Use `localhost` in the upstream: Vite listens on `localhost` by default, which can be `::1` only, and Caddy tries every address of `localhost`. The same setup works on this machine.
 
+### Laravel Go apps
+
+A [Laravel Go](https://go.laravel.com) app is a Go HTTP server, not PHP. devctl finds it by its `go.mod` (`require go.laravel.com`) and shows it as **Laravel Go**. Serve it with a [proxy site](#proxy-sites) to its port and run it with workers. With a [`.devctl.yaml`](#project-config-devctlyaml) in the project root, devctl does all of it:
+
+```yaml
+app_dir: web                  # the app is in web/
+proxy: http://127.0.0.1:8200  # Caddy sends myapp.test here
+workers:
+  - server                    # go run . serve, with SERVER_HOST=127.0.0.1 SERVER_PORT=8200
+  - queue                     # go run . queue:work
+  - schedule                  # go run . schedule:work
+```
+
+When the proxy upstream is a port on this machine, the server worker listens there, so `SERVER_HOST` and `SERVER_PORT` in the app's `.env` are not used. For hot reload, give the server its own command, for example `{type: server, command: "go run github.com/air-verse/air@latest"}`. `devctl doctor` checks that the workers find a `go` as new as the `go` line in each app's `go.mod`.
+
 ---
 
 ## Project config (.devctl.yaml)
@@ -715,6 +763,8 @@ Every key is optional. A key that is not in the file leaves that value of the si
 | `php` | PHP version of the site |
 | `node` | Node version. devctl writes it to `.nvmrc`, which the `node`/`npm`/`npx` shims and Vite workers read |
 | `public_dir` | Web root inside the project (empty for the project root) |
+| `app_dir` | Directory inside the project where workers run, for an app in a subdirectory (empty for the project root) |
+| `proxy` | Makes the site a [proxy site](#proxy-sites): a URL, or `{upstream: <url>, preserve_host: true}`. Removing the key does not change the site back; run `devctl sites:proxy:rm` |
 | `https`, `cors`, `spx` | Force HTTPS, CORS header injection, SPX profiler |
 | `aliases` | Extra host names |
 | `workers` | The site's workers. devctl adds the missing ones and removes the ones not listed |
@@ -1022,8 +1072,10 @@ devctl mcp:install                # print the MCP config for Claude Code, Cursor
 | | `sites:unshare <domain>` | Stop sharing a site and close its tunnel |
 | | `sites:shares` | List shared sites and their public URLs |
 | | `sites:config:init <domain> [--force]` | Write `.devctl.yaml` from the current site settings |
-| | `sites:proxy <domain> <url> [--preserve-host]` | Create or update a proxy site that forwards to a local port or URL (WebSockets too) |
-| | `sites:proxy:rm <domain>` | Delete a proxy site |
+| | `sites:proxy <domain> <url> [--preserve-host]` | Create or update a proxy site that forwards to a local port or URL (WebSockets too). A PHP site becomes a proxy site |
+| | `sites:proxy:rm <domain>` | Remove the proxy: a site with a directory becomes a PHP site again, a site without one is deleted |
+| | `sites:tailnet <domain> [--port=443]` | Serve a site with HTTPS on this machine's Tailscale name |
+| | `sites:tailnet:rm <domain>` | Stop serving a site on the tailnet |
 | `helpers` | `helpers:list` | List installed CLI helpers and versions |
 | | `helpers:available` | List helpers that can be installed |
 | | `helpers:install <id>` | Download and install a helper |
@@ -1083,7 +1135,7 @@ devctl mcp:install                # print the MCP config for Claude Code, Cursor
 | `elevate` | `elevate [target]` | Grant OS privileges: `trust`, `resolver`, `ports`, `install` (requires sudo) |
 | | `unelevate [target]` | Reverse elevate targets (requires sudo) |
 | | `elevate:status` | Show which elevate targets are configured |
-| `doctor` | `doctor` | Check daemon, elevate daemon, Caddy, ports, DNS, TLS trust, PHP, sites, PATH, configs, updates, and disk space. Exits 1 when a check fails |
+| `doctor` | `doctor` | Check daemon, elevate daemon, Caddy, ports, DNS, TLS trust, PHP, sites, Go for Laravel Go sites, PATH, configs, updates, and disk space. Exits 1 when a check fails |
 | | `doctor:fix [check-id...]` | Apply the safe, unprivileged fixes, then re-check. Root fixes print the `sudo devctl elevate …` command |
 | `settings` | `settings:get` | Show all devctl settings |
 | | `settings:set <key=value>...` | Update devctl settings |

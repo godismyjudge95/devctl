@@ -119,3 +119,35 @@ func mustMkdir(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestDetectFramework_LaravelGo(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n\ngo 1.27\n\nrequire go.laravel.com v0.4.0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := DetectFramework(dir); got != "laravel-go" {
+		t.Errorf("DetectFramework = %q, want laravel-go", got)
+	}
+}
+
+func TestGoModRequires(t *testing.T) {
+	cases := map[string]bool{
+		"module a\nrequire go.laravel.com v0.4.0\n":                                  true,
+		"module a\nrequire (\n\tgithub.com/x/y v1.0.0\n\tgo.laravel.com v0.4.0\n)\n": true,
+		"module a\nrequire (\n\tgo.laravel.com/sub v1.0.0\n)\n":                      false,
+		"module go.laravel.com\n":                                                    false,
+		"module a\nrequire (\n)\nreplace go.laravel.com => ../x\n":                   false,
+	}
+	for mod, want := range cases {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if got := GoModRequires(dir, "go.laravel.com"); got != want {
+			t.Errorf("GoModRequires(%q) = %v, want %v", mod, got, want)
+		}
+	}
+	if GoModRequires(t.TempDir(), "go.laravel.com") {
+		t.Error("no go.mod: want false")
+	}
+}

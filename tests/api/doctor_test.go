@@ -96,7 +96,7 @@ func TestDoctor_ReportListsEveryCheck(t *testing.T) {
 	report := decodeJSON[doctorReport](t, httpGet(t, "/api/doctor"))
 	want := []string{
 		"elevate-daemon", "caddy", "port-http", "port-https", "dns-server", "resolver",
-		"ca-trust", "php-ca-bundle", "php-installed", "php-fpm", "site-php", "site-roots",
+		"ca-trust", "php-ca-bundle", "php-installed", "php-fpm", "site-php", "site-roots", "go-toolchain",
 		"shell-path", "service-configs", "devctl-update", "disk-space",
 	}
 	if len(report.Checks) != len(want) {

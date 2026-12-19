@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1034,7 +1035,7 @@ func shareStatusStyle(status string) string {
 func init() {
 	Register(&Cmd{
 		Name:        "sites:proxy",
-		Description: "Create or update a proxy site: a .test domain with HTTPS that forwards every request (WebSockets too) to a local port or URL",
+		Description: "Create or update a proxy site: a .test domain with HTTPS that forwards every request (WebSockets too) to a local port or URL. An existing PHP site becomes a proxy site and keeps its directory and workers",
 		Usage:       "<domain> <url> [--preserve-host]",
 		Args: []ArgDef{
 			{Name: "domain", Description: "Proxy site domain, ending in .test (e.g. vite.test)"},
@@ -1047,6 +1048,7 @@ func init() {
 			"devctl sites:proxy vite.test http://localhost:5173",
 			"devctl sites:proxy myapi.test 127.0.0.1:3000 --preserve-host",
 			"devctl sites:proxy vite.test http://localhost:5174 --json",
+			"devctl sites:proxy myapp.test http://localhost:8200   # a PHP site becomes a proxy site",
 		},
 		Handler: func(c *Client, args []string, jsonMode bool) error {
 			const usage = "usage: devctl sites:proxy <domain> <url> [--preserve-host]"
@@ -1068,7 +1070,7 @@ func init() {
 				return errors.New(usage)
 			}
 			domain := strings.ToLower(pos[0])
-			proxy := map[string]any{"upstream": pos[1], "preserve_host": preserveHost}
+			proxy := SiteProxy{Upstream: pos[1], PreserveHost: preserveHost}
 
 			all, err := c.ListSites()
 			if err != nil {
@@ -1076,22 +1078,15 @@ func init() {
 			}
 			var site Site
 			verb := "Created"
-			if existing := siteByDomain(all, domain); existing == nil {
+			switch existing := siteByDomain(all, domain); {
+			case existing == nil:
 				site, err = c.CreateSite(map[string]any{"domain": domain, "https": 1, "proxy": proxy})
-			} else {
-				if existing.Proxy == nil {
-					return fmt.Errorf("%s is a PHP site. Delete it first, or pick another domain", domain)
-				}
-				var aliases []string
-				_ = json.Unmarshal([]byte(existing.Aliases), &aliases)
+			case existing.Proxy == nil:
+				verb = "Converted PHP site"
+				site, err = c.SetSiteProxy(existing.ID, proxy)
+			default:
 				verb = "Updated"
-				site, err = c.UpdateSite(existing.ID, map[string]any{
-					"domain":  existing.Domain,
-					"aliases": aliases,
-					"https":   existing.HTTPS,
-					"cors":    existing.CORS,
-					"proxy":   proxy,
-				})
+				site, err = c.SetSiteProxy(existing.ID, proxy)
 			}
 			if err != nil {
 				return err
@@ -1109,7 +1104,7 @@ func init() {
 	Register(&Cmd{
 		Name:        "sites:proxy:rm",
 		MCP:         MCPConfirm,
-		Description: "Delete a proxy site and its Caddy vhost (PHP sites are not touched)",
+		Description: "Remove the proxy of a site. A site with a project directory becomes a PHP site again; a site without one is deleted with its Caddy vhost",
 		Usage:       "<domain>",
 		Args:        []ArgDef{{Name: "domain", Description: "Proxy site domain (e.g. vite.test)"}},
 		Examples:    []string{"devctl sites:proxy:rm vite.test", "devctl sites:proxy:rm vite.test --json"},
@@ -1125,14 +1120,90 @@ func init() {
 			if site == nil || site.Proxy == nil {
 				return fmt.Errorf("no proxy site with domain %q — run `devctl sites:list`", args[0])
 			}
-			if err := c.DeleteSite(site.ID); err != nil {
+			status, msg := "removed", "Removed proxy site "+site.Domain
+			if site.RootPath != "" {
+				status, msg = "php", site.Domain+" is a PHP site again, served from "+site.RootPath
+				err = c.RemoveSiteProxy(site.ID)
+			} else {
+				err = c.DeleteSite(site.ID)
+			}
+			if err != nil {
+				return err
+			}
+			if jsonMode {
+				PrintJSON(map[string]string{"status": status, "domain": site.Domain})
+				return nil
+			}
+			PrintOK(msg)
+			return nil
+		},
+	})
+}
+
+func init() {
+	Register(&Cmd{
+		Name:        "sites:tailnet",
+		Description: "Serve a site with HTTPS on this machine's Tailscale name, for phones and other devices on the tailnet. Tailscale issues the certificate and listens on the tailnet only",
+		Usage:       "<domain> [--port=443]",
+		Args:        []ArgDef{{Name: "domain", Description: "Site domain, id, or path (. for the cwd)"}},
+		Flags: []FlagDef{
+			{Name: "port", Default: "443", Description: "HTTPS port on the tailnet name. Each site needs its own port"},
+		},
+		Examples: []string{
+			"devctl sites:tailnet myapp.test",
+			"devctl sites:tailnet api.test --port=8443",
+			"devctl sites:tailnet . --json",
+		},
+		Handler: func(c *Client, args []string, jsonMode bool) error {
+			fs := flag.NewFlagSet("sites:tailnet", flag.ContinueOnError)
+			port := fs.Int("port", 443, "")
+			pos, err := parseInterspersed(fs, args)
+			if err != nil {
+				return err
+			}
+			if len(pos) != 1 {
+				return errors.New("usage: devctl sites:tailnet <domain> [--port=443]")
+			}
+			site, err := findSite(c, pos[0], nil)
+			if err != nil {
+				return err
+			}
+			published, err := c.PublishTailnet(site.ID, *port)
+			if err != nil {
+				return err
+			}
+			if jsonMode {
+				PrintJSON(published)
+				return nil
+			}
+			PrintOK(published.Domain + " is on the tailnet")
+			KV("URL", published.Tailnet.URL)
+			return nil
+		},
+	})
+
+	Register(&Cmd{
+		Name:        "sites:tailnet:rm",
+		Description: "Stop serving a site on the tailnet",
+		Usage:       "<domain>",
+		Args:        []ArgDef{{Name: "domain", Description: "Site domain, id, or path (. for the cwd)"}},
+		Examples:    []string{"devctl sites:tailnet:rm myapp.test"},
+		Handler: func(c *Client, args []string, jsonMode bool) error {
+			if len(args) != 1 {
+				return errors.New("usage: devctl sites:tailnet:rm <domain>")
+			}
+			site, err := findSite(c, args[0], nil)
+			if err != nil {
+				return err
+			}
+			if err := c.UnpublishTailnet(site.ID); err != nil {
 				return err
 			}
 			if jsonMode {
 				PrintJSON(map[string]string{"status": "removed", "domain": site.Domain})
 				return nil
 			}
-			PrintOK("Removed proxy site " + site.Domain)
+			PrintOK(site.Domain + " is no longer on the tailnet")
 			return nil
 		},
 	})

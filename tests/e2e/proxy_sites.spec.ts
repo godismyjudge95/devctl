@@ -104,3 +104,34 @@ test('add site page switches between PHP and proxy forms', async ({ page }) => {
   await expect(page.locator('#root_path')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Create site' })).toBeDisabled()
 })
+
+test('a PHP site made a proxy site keeps its directory and workers in the UI', async ({ page, request }) => {
+  const domain = 'e2e-proxy-convert.test'
+  const getErrors = collectPageErrors(page)
+  const old = ((await (await request.get('/api/sites')).json()) as SiteRow[]).find((s) => s.domain === domain)
+  if (old) await request.delete(`/api/sites/${old.id}`)
+
+  const created = (await (await request.post('/api/sites', {
+    data: { domain, root_path: '/tmp/e2e-proxy-convert', php_version: '8.4' },
+  })).json()) as SiteRow
+  try {
+    const res = await request.put(`/api/sites/${created.id}/proxy`, { data: { upstream: 'http://localhost:8200' } })
+    expect(res.ok()).toBeTruthy()
+
+    await page.goto(`/sites/${created.id}`)
+    await expect(page.locator('#sd-upstream')).toHaveValue('http://localhost:8200', { timeout: 10_000 })
+    await expect(page.locator('#sd-root')).toHaveValue('/tmp/e2e-proxy-convert')
+    await expect(page.locator('#sd-root')).toBeDisabled()
+    await expect(page.getByTestId('site-workers')).toBeVisible()
+    await expect(page.locator('#sd-php')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Save' }).click()
+    await page.waitForURL('**/sites', { timeout: 15_000 })
+    const saved = ((await (await request.get('/api/sites')).json()) as SiteRow[]).find((s) => s.domain === domain)
+    expect(saved?.root_path).toBe('/tmp/e2e-proxy-convert')
+    expect(saved?.proxy?.upstream).toBe('http://localhost:8200')
+    expect(getErrors()).toEqual([])
+  } finally {
+    await request.delete(`/api/sites/${created.id}`)
+  }
+})

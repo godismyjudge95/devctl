@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/danielgormly/devctl/node"
 	"github.com/danielgormly/devctl/projectconfig"
 	"github.com/danielgormly/devctl/services"
+	"github.com/danielgormly/devctl/sites"
 	"github.com/danielgormly/devctl/workers"
 )
 
@@ -98,10 +100,14 @@ func (s *Server) projectSite(ctx context.Context, site dbq.Site) (projectconfig.
 		PHP:       site.PhpVersion,
 		Node:      node.Find(site.RootPath).Version,
 		PublicDir: site.PublicDir,
+		AppDir:    sites.AppDirFromSettings(site.Settings),
 		HTTPS:     site.Https == 1,
 		CORS:      site.Cors == 1,
 		SPX:       site.SpxEnabled == 1,
 		Aliases:   aliases,
+	}
+	if p := sites.ProxyFromSettings(site.Settings); p != nil {
+		cur.Proxy = &projectconfig.Proxy{Upstream: p.Upstream.String(), PreserveHost: p.PreserveHost}
 	}
 	for _, w := range ws {
 		cur.Workers = append(cur.Workers, projectconfig.Worker{Type: w.Type, Command: w.Command})
@@ -150,11 +156,40 @@ func (s *Server) applyProjectConfig(ctx context.Context, site dbq.Site) error {
 		if plan.SPX {
 			s.reloadPHPConfigs(updated.PhpVersion)
 		}
+		site = updated
+	}
+	if plan.AppDir {
+		if site, err = s.setSiteAppDir(ctx, site, plan.Want.AppDir); err != nil {
+			return err
+		}
+	}
+	if plan.Proxy {
+		p, err := plan.Want.Proxy.Site()
+		if err != nil {
+			return err
+		}
+		if err := sites.ValidateProxyDomain(site.Domain); err != nil {
+			return err
+		}
+		if _, err := s.setSiteProxy(ctx, site, &p); err != nil {
+			return err
+		}
 	}
 
 	var errs []error
 	if plan.Node {
 		errs = append(errs, node.WriteNvmrc(site.RootPath, plan.Want.Node))
+	}
+	if plan.AppDir || plan.Proxy {
+		// Workers that stay run in the new dir, and the server listens on
+		// the new upstream port.
+		for i, w := range ws {
+			stale := plan.AppDir || w.Type == "server"
+			if stale && w.Enabled && !slices.Contains(plan.RemoveWorkers, i) {
+				_, err := s.workers.Restart(ctx, w.ID)
+				errs = append(errs, err)
+			}
+		}
 	}
 	for _, i := range plan.RemoveWorkers {
 		errs = append(errs, s.workers.Remove(ctx, ws[i].ID))
@@ -164,6 +199,23 @@ func (s *Server) applyProjectConfig(ctx context.Context, site dbq.Site) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// setSiteAppDir stores the dir the site's workers run in. The framework
+// badge follows the app in that dir (laravel-go for a Go app).
+func (s *Server) setSiteAppDir(ctx context.Context, site dbq.Site, dir string) (dbq.Site, error) {
+	settings, err := sites.SettingsWithAppDir(site.Settings, dir)
+	if err != nil {
+		return dbq.Site{}, err
+	}
+	framework := site.Framework
+	if f := sites.DetectFramework(filepath.Join(site.RootPath, dir)); f != "" {
+		framework = f
+	}
+	p := siteParams(site)
+	p.Settings = settings
+	p.Framework = framework
+	return s.saveSite(ctx, p)
 }
 
 func boolInt(b bool) int64 {

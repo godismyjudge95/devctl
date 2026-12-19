@@ -37,7 +37,7 @@ func (q *Queries) DeleteWorker(ctx context.Context, id int64) error {
 }
 
 const listWorkers = `-- name: ListWorkers :many
-SELECT w.id, w.site_id, w.type, w.command, w.enabled, s.domain, s.root_path, s.php_version
+SELECT w.id, w.site_id, w.type, w.command, w.enabled, s.domain, s.root_path, s.php_version, s.settings
 FROM site_workers w
 JOIN sites s ON s.id = w.site_id
 ORDER BY s.domain ASC, w.id ASC
@@ -52,6 +52,7 @@ type ListWorkersRow struct {
 	Domain     string `db:"domain" json:"domain"`
 	RootPath   string `db:"root_path" json:"root_path"`
 	PhpVersion string `db:"php_version" json:"php_version"`
+	Settings   string `db:"settings" json:"settings"`
 }
 
 func (q *Queries) ListWorkers(ctx context.Context) ([]ListWorkersRow, error) {
@@ -72,6 +73,7 @@ func (q *Queries) ListWorkers(ctx context.Context) ([]ListWorkersRow, error) {
 			&i.Domain,
 			&i.RootPath,
 			&i.PhpVersion,
+			&i.Settings,
 		); err != nil {
 			return nil, err
 		}

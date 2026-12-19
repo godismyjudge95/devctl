@@ -27,8 +27,9 @@ type siteRequest struct {
 	Proxy *sites.Proxy `json:"proxy"`
 }
 
-// errProxyFields is returned when a proxy site request sets a PHP site field.
-const errProxyFields = "a proxy site has no root_path, php_version, or public_dir"
+// errProxyFields is returned when a proxy site request sets or changes a PHP
+// site field.
+const errProxyFields = "the root_path, php_version, and public_dir of a proxy site cannot be set or changed"
 
 func (req siteRequest) hasPHPFields() bool {
 	return req.RootPath != "" || req.PHPVersion != "" || req.PublicDir != ""
@@ -154,14 +155,20 @@ func (s *Server) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A site keeps its type. Without a proxy in the body, a proxy site keeps
-	// its upstream, so the PHP site edits of the CLI (CORS, SPX) work on it.
+	// A site keeps its type here; PUT and DELETE /api/sites/{id}/proxy change
+	// it. Without a proxy in the body, a proxy site keeps its upstream, so the
+	// PHP site edits of the CLI (CORS, SPX) work on it. A proxy site keeps its
+	// project directory, PHP version, and public dir for its workers and for a
+	// later change back to a PHP site.
 	settings := existing.Settings
 	if sites.ProxyFromSettings(existing.Settings) != nil {
-		if req.hasPHPFields() {
+		if req.RootPath != "" && req.RootPath != existing.RootPath ||
+			req.PHPVersion != "" && req.PHPVersion != existing.PhpVersion ||
+			req.PublicDir != "" && req.PublicDir != existing.PublicDir {
 			writeError(w, existing.Domain+" is a proxy site: "+errProxyFields, http.StatusBadRequest)
 			return
 		}
+		req.RootPath, req.PHPVersion, req.PublicDir = existing.RootPath, existing.PhpVersion, existing.PublicDir
 		req.Domain = strings.ToLower(strings.TrimSpace(req.Domain))
 		if err := sites.ValidateProxyDomain(req.Domain); err != nil {
 			writeError(w, err.Error(), http.StatusBadRequest)
@@ -174,7 +181,7 @@ func (s *Server) handleUpdateSite(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if req.Proxy != nil {
-		writeError(w, existing.Domain+" is a PHP site. Delete it first to use its domain for a proxy site", http.StatusBadRequest)
+		writeError(w, existing.Domain+" is a PHP site. Use PUT /api/sites/{id}/proxy to make it a proxy site", http.StatusBadRequest)
 		return
 	}
 
